@@ -131,6 +131,18 @@ async function dsCall(p, method, url, body) {
   queues.set(p.id, run); return run;
 }
 const dsBiz = (r, what) => { const b = r.json && r.json.data && r.json.data.biz_data; if (r.status !== 200 || !b) throw new Error('DeepSeek gave an unexpected answer for ' + what + ' (' + r.status + '): ' + String(r.raw).replace(/\s+/g, ' ').slice(0, 200)); return b; };
+// the page missed the answer: DeepSeek already has it in the chat history, so read it from there (only trusted if the last question is the one we just sent)
+async function dsRecover(page, sent) {
+  try {
+    const id = (/\/s\/([\w-]+)/.exec(page.url()) || [])[1]; if (!id) return '';
+    const r = await page.evaluate(dsFetch, { method: 'GET', url: '/api/v0/chat/history_messages?chat_session_id=' + encodeURIComponent(id) });
+    const j = JSON.parse(r.body), ms = (j.data && j.data.biz_data && j.data.biz_data.chat_messages) || [];
+    const flat = ms.map(m => { const fr = Array.isArray(m.fragments) ? m.fragments : []; return { role: /assistant/i.test(m.role) ? 'a' : 'u', text: fr.length ? fr.filter(f => !/think/i.test(f.type)).map(f => f.content || '').join('') : (m.content || '') }; });
+    const last = flat[flat.length - 1], lastU = [...flat].reverse().find(m => m.role === 'u');
+    if (last && last.role === 'a' && last.text.trim() && lastU && lastU.text.trim().slice(0, 40) === String(sent).trim().slice(0, 40)) return last.text.trim();
+  } catch {}
+  return '';
+}
 async function dsList(p, cursor) {
   const b = dsBiz(await dsCall(p, 'GET', '/api/v0/chat_session/fetch_page?lte_cursor.pinned=false' + (cursor ? '&lte_cursor.updated_at=' + encodeURIComponent(cursor) : '')), 'the chat list');
   const chats = (b.chat_sessions || []).map(c => ({ id: c.id, title: c.title || '(untitled)', updated: Math.round((+c.updated_at || 0) * 1000), pinned: !!c.pinned }));
@@ -315,7 +327,8 @@ async function doAsk(p, prompt, dbg, conv, retry = true, info = {}) {
     const text = warm ? lastMsg : full;
     let rsel = cl(p.responseSel), hinted = false;
     if (!rsel) { try { rsel = HINTS[new URL(p.url).hostname] || ''; hinted = !!rsel; } catch {} }
-    const n0 = rsel ? await page.locator(rsel).count() : 0;
+    const peek = s => page.evaluate(sel => { const e = document.querySelectorAll(sel), l = e[e.length - 1]; return { n: e.length, t: l ? l.innerText : '' }; }, s).catch(() => null);
+    let n0 = 0, prev0 = ''; if (rsel) { const r0 = await peek(rsel); if (r0) { n0 = r0.n; prev0 = r0.t.trim(); } }
     const before = await page.evaluate(() => document.body.innerText);
     let footer = null, footerTries = 0; // the page's static footer, measured once our message shows up
     await box.click(); // some pages (Qwen) hand the cursor to another field, like the sidebar search, right after the click: make sure the cursor is really in our box before typing
@@ -332,8 +345,8 @@ async function doAsk(p, prompt, dbg, conv, retry = true, info = {}) {
     let src = 'auto-detect (new page text)'; const site = siteOf(p); let busyNow = false;
     const read = async () => {
       if (rsel) {
-        const els = page.locator(rsel), n = await els.count();
-        if (n > n0) { src = 'selector ' + rsel; return (await els.nth(n - 1).innerText()).trim(); }
+        const r = await peek(rsel); // one quick look at the page (the old locator call could freeze for 30s while DeepSeek re-rendered)
+        if (r && (r.n > n0 || (r.n > 0 && r.t.trim() && r.t.trim() !== prev0))) { src = 'selector ' + rsel; return r.t.trim(); } // new box appeared, OR the last box now holds different text (long chats drop old boxes, so the count never grows)
         if (!hinted || Date.now() - t1 < 25000) return ''; // known reply container did not grow yet: keep waiting (the AI may be thinking). Only after 25s fall back to reading the new page text. Falling back at once is what returned the sidebar's "New chat" as the reply
       }
       src = 'auto-detect (new page text)';
@@ -362,6 +375,7 @@ async function doAsk(p, prompt, dbg, conv, retry = true, info = {}) {
         }
       }
     }
+    if (!result && isDS(p)) { const rec = await dsRecover(page, text); if (rec && rec.length >= (last || '').length) { result = rec; src = 'DeepSeek chat history (the page missed it)'; step('Recovered the reply from DeepSeek history', true, rec.length + ' chars'); } }
     if (!result && last) result = last;
     if (!result) throw new Error('Timed out waiting for reply (' + (busyNow ? 'the site still showed a busy/thinking state' : 'no new text appeared') + '). Page text at the end: ' + String(raw || '(none read)').replace(/\s+/g, ' ').slice(-600));
     if (info.onText) { try { info.onText(result); } catch {} }

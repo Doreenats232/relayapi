@@ -324,9 +324,15 @@ function parseTools(text, tools) {
 }
 const normWs = s => String(s || '').replace(/\s+/g, ' ').trim();
 // the site/AI sometimes parrots the rules or the user's own message back; remove those copies from the reply
-function cleanEcho(text, sys, lastUser) {
-  let t = String(text || '');
+const stripCites = t => String(t).split('```').map((s, i) => i % 2 ? s : s.replace(/(?<=[.!?\u3002])\s*(?:-\s*\d{1,3}\s*){1,8}(?=\s|$)/g, '')).join('```'); // DeepSeek's source markers come through as ".- 1 - 3 - 6"
+function cleanEcho(text, sys, lastUser, promptText) {
+  let t = String(text || ''), echoed = false;
   let lines = t.split('\n').filter(l => !/^\s*\[(ROLE SETUP|User message|Conversation so far|Tools you can use)\b/i.test(l) && !/^\s*assistant:\s*$/i.test(l));
+  // the page text sometimes comes back as OUR OWN prompt (group-chat history like "user: [Ash]: ..."): drop transcript lines, and any line that is a verbatim line of what we sent
+  const TR = /^\s*(user|assistant)\s*:\s*\[[^\]\n]{1,40}\]\s*:/i, n0 = lines.length;
+  lines = lines.flatMap(l => l.split(/(?=\b(?:user|assistant):\s*\[[^\]\n]{1,40}\]\s*:)/i)).filter(l => !TR.test(l));
+  if (promptText) { const pl = new Set(String(promptText).split('\n').map(normWs).filter(l => l.length >= 20)); lines = lines.filter(l => !pl.has(normWs(l))); }
+  if (lines.length < n0 || (lines.length === 0 && n0 > 0)) echoed = true;
   if (sys) { const rl = new Set(String(sys).split('\n').map(normWs).filter(l => l.length >= 30)); lines = lines.filter(l => !rl.has(normWs(l))); }
   const u = normWs(lastUser).replace(/^(user|you|\[user\]):\s*/i, '');
   if (u.length >= 8) for (let k = 1; k < lines.length; k++) { // my own message repeated at the end
@@ -334,7 +340,8 @@ function cleanEcho(text, sys, lastUser) {
     if (tail === u) { lines = lines.slice(0, -k); break; }
     if (tail.length > u.length + 12) break;
   }
-  const out = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const out = stripCites(lines.join('\n').replace(/\n{3,}/g, '\n\n').trim());
+  if (!out && echoed) return ''; // only our own chat came back: the caller retries
   return out || t.trim(); // never end up with an empty reply
 }
 const lastUserOf = ms => String(([...(ms || [])].reverse().find(m => m && m.role === 'user') || {}).content || '');
@@ -361,8 +368,19 @@ async function run(userId, keyId, body, res, o = {}) {
       res.write(mk({ role: 'assistant', content: '' }));
       info.onText = cum => { if (cum.length > sent.length && cum.startsWith(sent)) { res.write(mk({ content: cum.slice(sent.length) })); sent = cum; } };
     }
-    const raw = await ask(prov(p), { full: prompt, last: d.text || lastUserOf(body.messages) }, false, cv, info); log(true); health(true); sysSent[ck] = d.h;
-    const text = cleanEcho(raw, (body.messages || []).filter(m => m.role === 'system').map(m => txt(m.content)).join('\n'), lastUserOf(body.messages));
+    let raw, text; const sysText = (body.messages || []).filter(m => m.role === 'system').map(m => txt(m.content)).join('\n');
+    for (let attempt = 0; ; attempt++) { // one automatic retry: the AI echoed the chat back, sent nothing, or the page hiccuped (not for dead logins, cancels or long timeouts)
+      try {
+        raw = await ask(prov(p), { full: prompt, last: d.text || lastUserOf(body.messages) }, false, cv, info);
+        text = cleanEcho(raw, sysText, lastUserOf(body.messages), prompt);
+        if (!text) throw new Error('The AI only repeated the chat back instead of answering');
+        break;
+      } catch (e) {
+        if (attempt >= 1 || info.aborted || sent || SESSION_ERR.test(e.message) || /^Timed out|Cancelled/i.test(e.message)) throw e;
+        console.log('retrying once:', p.name, String(e.message).slice(0, 120)); await new Promise(r => setTimeout(r, 1500));
+      }
+    }
+    log(true); health(true); sysSent[ck] = d.h;
     if (streaming) { if (text.startsWith(sent)) { if (text.length > sent.length) res.write(mk({ content: text.slice(sent.length) })); } else res.write('data: ' + JSON.stringify({ id: cid, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model: p.name, choices: [{ index: 0, delta: {}, finish_reason: null }], relay_replace: text }) + '\n\n'); res.write(mk({}, 'stop')); res.write('data: [DONE]\n\n'); return res.end(); }
     res.set('X-Relay-Mode', info.how || '');
     const tc = parseTools(text, body.tools);

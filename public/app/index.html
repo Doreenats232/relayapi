@@ -526,7 +526,7 @@ async function chatView(pn){
     let aborted=false;
     const ask=async(mdl)=>{
       const hist=msgs.filter(m=>!m.pending&&!m.err&&m.kind!=='call').map(m=>({role:m.role,content:m.content})).slice(-40);
-      const sys=sysPrompt(pn)+(sv&&sv.on?' The User is speaking to you out loud and your reply will be read aloud, so answer briefly and naturally in plain sentences, with no lists, markdown or code.':''),body={model:mdl,messages:(sys?[{role:'system',content:sys}]:[]).concat(hist),stream:true};if(sendFiles.length)body.files=sendFiles;
+      const sys=sysPrompt(pn)+(sv&&sv.on?' The User is speaking to you out loud and your reply will be read aloud, so answer briefly and naturally in plain sentences. Emojis are fine in the text (they are not spoken). If you need to show code, put it in a fenced code block.':''),body={model:mdl,messages:(sys?[{role:'system',content:sys}]:[]).concat(hist),stream:true};if(sendFiles.length)body.files=sendFiles;
       const r=await fetch('/api/playground',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok},body:JSON.stringify(body)});
       if(r.status===401){logout(true);aborted=true;return}
       if(!(r.headers.get('content-type')||'').includes('event-stream')){const j=await r.json().catch(()=>({}));throw new Error((j.error&&(j.error.message||j.error))||'Error '+r.status)}
@@ -1389,7 +1389,7 @@ const Voice={n:0,pend:{},L:null,rec:null,
     r.onend=()=>{if(Voice.L){const L=Voice.L;Voice.L=null;L.rej('end')}};
     try{r.start()}catch(e){Voice.L=null;rej('err')}})},
   stopListen(){const L=Voice.L;Voice.L=null;try{if(A)A.stopListen();else if(Voice.rec)Voice.rec.abort()}catch{}if(L)L.rej('stop')},
-  speak(text,v){return localStorage.vengine==='human'&&Human.dead<Date.now()?Human.speak(text,v):Voice.speakPhone(text,v)},
+  speak(text,v){text=String(text||'').replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu,'').replace(/ {2,}/g,' ').trim();if(!text)return Promise.resolve();return localStorage.vengine==='human'&&Human.dead<Date.now()?Human.speak(text,v):Voice.speakPhone(text,v)},
   speakPhone(text,v){return new Promise(res=>{const id=String(++Voice.n);Voice.pend[id]=res;
     text=String(text).replace(/https?:\/\/\S+/g,'link').slice(0,3500);
     if(A){A.speak(id,text,v.p,v.r*(+localStorage.vspeed||1),v.idx);return}
@@ -1495,7 +1495,7 @@ function roomSys(room,name){let t=roomSys0(room,name);const mt=memoryText(),role
 function roomSys0(room,name){
   const others=activeNames(room).filter(m=>m!==name).map(cap).join(', ');
   const rules=[(localStorage['rr:all']||'').trim(),(localStorage['rr:'+name]||'').trim(),room.topic].filter(Boolean).join('\n');
-  return 'You are '+cap(name)+', taking part in a live group meeting. Present: the User (a person) and these AIs: '+others+'. Every message you receive is labelled with its speaker, like "[User]: ..." or "[Gemini]: ...". Rules: (1) Reply only as '+cap(name)+', in your own voice. Never write lines for anyone else and never start with a label. (2) Keep it short: one to three sentences, unless the User asks for detail. (3) Talk with the others by name: build on, question or politely disagree with what they said, and do not repeat points already made. (4) Answer the User directly when they speak to you or to everyone. (5) If you have nothing useful to add, reply with exactly PASS. (6) Plain spoken sentences only: no markdown, lists, emojis or links, because your words may be read aloud. (7) You can tag another AI with @name when you want to ask them something. You may NOT start a back-and-forth with the other AIs on your own: if you want to talk with them while the User is quiet, finish your reply with one last line in exactly this form: ASK_USER: @name short reason. The User has to approve it first. Use this only when it is really worthwhile.'+(rules?'\nNotes and rules from the User for this meeting:\n'+rules:'');
+  return 'You are '+cap(name)+', taking part in a live group meeting. Present: the User (a person) and these AIs: '+others+'. Every message you receive is labelled with its speaker, like "[User]: ..." or "[Gemini]: ...". Rules: (1) Reply only as '+cap(name)+', in your own voice. Never write lines for anyone else and never start with a label. (2) Keep it short: one to three sentences, unless the User asks for detail. (3) Talk with the others by name: build on, question or politely disagree with what they said, and do not repeat points already made. (4) Answer the User directly when they speak to you or to everyone. (5) If you have nothing useful to add, reply with exactly PASS. (6) Write naturally and keep sentences easy to say out loud. Emojis are welcome in your text (they are skipped when your words are spoken). Put any code in a fenced code block with the language name, never inside a sentence, and no links. (7) '+(room.free?'The User has turned on free talk: you may keep talking with the other AIs on your own, tagging them with @name, building on what was said and moving the work forward, even while the User is quiet. Do not use ASK_USER.':'You can tag another AI with @name when you want to ask them something. You may NOT start a back-and-forth with the other AIs on your own: if you want to talk with them while the User is quiet, finish your reply with one last line in exactly this form: ASK_USER: @name short reason. The User has to approve it first. Use this only when it is really worthwhile.')+(rules?'\nNotes and rules from the User for this meeting:\n'+rules:'');
 }
 function historyFor(room,name){
   const h=[];
@@ -1573,6 +1573,7 @@ async function chatLoop(R,my,first,opts,max){
       while(next.length&&(!act.includes(next[0])||next[0]===last))next.shift();
       let n=next.shift();
       if(!n){const i=act.indexOf(last);n=act[(i+1)%act.length]}
+      if(room.free&&count>0){await new Promise(r=>setTimeout(r,2500+Math.random()*2500));if(R.run!==my)break} // free talk: a short human-like pause between turns keeps the sites calm
       const res=await generate(R,n,true);
       if(R.run!==my)break;
       count++;
@@ -1596,7 +1597,7 @@ function answerAsk(R,m,allow,opts){
   const my=begin(R);
   room.msgs.push({who:'user',content:'Yes, you may talk with each other about that now. I will listen.'});saveRoom(room);refresh(R);
   const act=activeNames(room);let first=m.ask.to.filter(x=>act.includes(x));if(!first.length)first=act.filter(x=>x!==m.who);
-  return chatLoop(R,my,first,opts,Math.max(4,act.length*2));
+  return chatLoop(R,my,first,opts,room.free?400:Math.max(4,act.length*2));
 }
 async function converse(R,text,opts){
   const room=getRoom(R.id);opts=opts||{};
@@ -1619,6 +1620,7 @@ async function converse(R,text,opts){
   else if(named.length)order=named;
   else order=rotated(room);
   await runTurns(R,my,order,opts);
+  if(room.free&&!judgeMode&&R.run===my&&activeNames(room).length>1)await chatLoop(R,my,rotated(room),opts,400); // free talk: after answering you, they carry on among themselves until Stop
   if(judgeMode&&R.run===my){
     const j=act.find(n=>/judge/i.test((room.roles||{})[n]||''))||act[0];
     room.msgs.push({who:'user',hidden:true,content:'Now judge the answers above, yours included. Which one is best and why? Two sentences, and name the AI.'});saveRoom(room);
@@ -1628,7 +1630,7 @@ async function converse(R,text,opts){
 async function discuss(R,opts){
   const room=getRoom(R.id),my=begin(R),act=activeNames(room);
   if(act.length<2){toast('Unmute at least two AIs first');return}
-  await chatLoop(R,my,rotated(room),Object.assign({},opts||{}),Math.max(4,act.length*2));
+  await chatLoop(R,my,rotated(room),Object.assign({},opts||{}),room.free?400:Math.max(4,act.length*2));
 }
 function stopRoom(R){R.run++;Voice.stopSpeak();try{R.ctl&&R.ctl.abort()}catch{};refresh(R)}
 
@@ -1682,11 +1684,12 @@ function roomView(id){
 }
 function drawBar(R){
   const room=getRoom(R.id),bar=$('#rbar');if(!bar||!room)return;
-  bar.innerHTML=`<button class="chip" id="disc">Let them talk</button><button class="chip ${R.judge?'on':''}" id="jb">Best answer</button>`+room.members.map(n=>{const off=isMuted(room,n);return `<span class="mchip ${off?'off':''}"><button class="chip mem" data-n="${esc(n)}">${logo(n,20,colorOf(room,n))}<span style="color:${colorOf(room,n)}">@${esc(n)}</span></button><button class="mt" data-n="${esc(n)}" aria-label="${off?'Unmute':'Mute'} ${esc(n)}">${off?ICON.speakeroff:ICON.speaker}</button></span>`}).join('');
+  bar.innerHTML=`<button class="chip" id="disc">Let them talk</button><button class="chip ${room.free?'on':''}" id="fr">Free talk</button><button class="chip ${R.judge?'on':''}" id="jb">Best answer</button>`+room.members.map(n=>{const off=isMuted(room,n);return `<span class="mchip ${off?'off':''}"><button class="chip mem" data-n="${esc(n)}">${logo(n,20,colorOf(room,n))}<span style="color:${colorOf(room,n)}">@${esc(n)}</span></button><button class="mt" data-n="${esc(n)}" aria-label="${off?'Unmute':'Mute'} ${esc(n)}">${off?ICON.speakeroff:ICON.speaker}</button></span>`}).join('');
   const ta=$('#ta');
   bar.querySelectorAll('.mem').forEach(b=>b.onclick=()=>{if(isMuted(room,b.dataset.n)){toast(cap(b.dataset.n)+' is muted. Tap the speaker icon to unmute.');return}ta.value=(ta.value+' @'+b.dataset.n+' ').trimStart();ta.focus()});
   bar.querySelectorAll('.mt').forEach(b=>b.onclick=()=>toggleMute(R,b.dataset.n));
   $('#disc').onclick=()=>{if(room.msgs.length)discuss(R,{});else toast('Say something first')};
+  $('#fr').onclick=()=>{room.free=!room.free;saveRoom(room);drawBar(R);toast(room.free?'Free talk on: the AIs keep talking on their own until you tap Stop':'Free talk off: they take turns when you ask')};
   $('#jb').onclick=()=>{R.judge=!R.judge;drawBar(R);toast(R.judge?'Next question: every AI answers, then one picks the best answer':'Best-answer mode off')};
 }
 function drawRoom(R){

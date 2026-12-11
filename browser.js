@@ -5,6 +5,39 @@ let browser; const queues = new Map();
 // per-site reading rules. busy: lines that mean "the AI is still working" (text can sit unchanged for a long time while it thinks, so don't call the reply finished while one is on screen);
 // strip: page furniture lines to drop from the reply; waitMs: how long to wait for a reply (default 120s)
 const SITE = { 'qwen.ai': { waitMs: 150000, busy: /^(thinking|generating|searching|loading)(\.{3}|…)?$/i, strip: /^(upgrade|free|no results found|qwen[\w.\-]*(-plus|-max|-turbo)?|auto|fast|thinking|ai-generated content may not be accurate\.?|copy|regenerate|share|like|dislike|retry|edit|new chat|search|deep research|create image|more)$/i }, 'arena.ai': { waitMs: 180000, busy: /^(thinking|generating|searching|loading)(\.{3}|…)?$/i, strip: /^(thinking|retry|regenerate|good response|bad response|copy|share|edit|battle|side by side|direct)$/i }, 'deepseek.com': { strip: /^(new chat|message deepseek|deepthink( \(r1\))?|search|today|yesterday|previous \d+ days|thinking\.{0,3}|thought for .*|ai-generated, for reference only)$/i }, 'google.com': { busy: /^(thinking|searching|working on it|generating)(\.{3}|…)?$|^ai mode is (thinking|searching|working|generating)\b/i, strip: /^(ai mode conversation:.*|skip to (previous prompt|main content|next prompt)|ai mode|all|images|videos|news|more|sign in|ask anything|add to your search|ai responses may include mistakes\.?( learn more)?|learn more|show all|show more|dive deeper in ai mode|good response|bad response|copy|share|positive feedback|negative feedback|sources|thinking|searching)$/i, waitMs: 90000 }, 'gemini.google.com': { fresh: true, prewarm: true, busy: /^(gemini is (typing|thinking|generating|responding)|thinking|just a (sec|moment)|loading)(\.{3}|…)?$/i, after: /^gemini said$/i, strip: /^(gemini|sign in|get app|sign in to (connect|get|use|continue|save)\b.*|conversation with gemini|you said\b.*|gemini said|show thinking|hide thinking|copy|good response|bad response|share( & export)?|more options|redo|modify response|listen|gemini is ai and can make mistakes\.?)$/i, waitMs: 180000 }, 'miniapps.ai': { busy: /^(in progress|thinking(\.{3}|…)?|is typing(\.{3}|…)?|generating(\.{3}|…)?)$/i, strip: /^(M|You|AI Builder|Thought for .+|\d{1,2}:\d{2}\s?[AP]M|•|·|Done|Show (more|less))$/i, waitMs: 600000 } };
+// reads the LAST reply box as markdown (runs inside the page, so it must stay self-contained): code blocks become ``` fences, paragraphs/lists keep their breaks, source chips and the site's Copy/Download/Run buttons are left out
+const mdPeek = sel => {
+  const els = document.querySelectorAll(sel), el = els[els.length - 1];
+  if (!el) return { n: els.length, t: '' };
+  const cls = n => (typeof n.className === 'string' ? n.className : ''), TICKS = String.fromCharCode(96, 96, 96);
+  const fence = (lang, code) => '\n\n' + TICKS + (lang || '') + '\n' + String(code).replace(/\n+$/, '') + '\n' + TICKS + '\n\n';
+  const langOf = n => { const c = n.querySelector && n.querySelector('code'), m = (cls(n) + ' ' + (c ? cls(c) : '')).match(/language-([\w+#-]+)/); return m ? m[1] : ''; };
+  let out = '';
+  const kids = n => { for (const k of n.childNodes) walk(k); };
+  const walk = n => {
+    if (n.nodeType === 3) { out += n.nodeValue.replace(/\s+/g, ' '); return; }
+    if (n.nodeType !== 1) return;
+    const tag = n.tagName, c = cls(n);
+    if (/(^|\s)md-code-block(\s|$)/.test(c)) { const pre = n.querySelector('pre'); if (pre) { const bn = n.querySelector('[class*="banner"]'), lab = bn ? (bn.textContent || '').trim().split(/\s+/)[0] : ''; out += fence((langOf(pre) || (/^[a-z0-9+#.-]{1,15}$/i.test(lab) && !/^(copy|download|run)$/i.test(lab) ? lab : '')).toLowerCase(), pre.textContent); return; } }
+    if (tag === 'PRE') { out += fence(langOf(n), n.textContent); return; }
+    if (/^(BUTTON|STYLE|SCRIPT|SVG|SUP|NOSCRIPT)$/i.test(tag) || /(^|[\s_-])(cite|citation|footnote)([\s_-]|$)/i.test(c)) return;
+    if (/^H[1-6]$/.test(tag)) { out += '\n\n' + '#'.repeat(+tag[1]) + ' '; kids(n); out += '\n\n'; return; }
+    if (tag === 'BR') { out += '\n'; return; }
+    if (tag === 'LI') { const par = n.parentNode, i = par && par.tagName === 'OL' ? [...par.children].indexOf(n) + 1 : 0; out += '\n' + (i ? i + '. ' : '- '); kids(n); return; }
+    if (tag === 'CODE') { out += '`' + n.textContent + '`'; return; }
+    if (tag === 'STRONG' || tag === 'B') { out += '**'; kids(n); out += '**'; return; }
+    if (tag === 'TR') { kids(n); out += '\n'; return; }
+    if (tag === 'TD' || tag === 'TH') { out += '| '; kids(n); out += ' '; return; }
+    if (/^(P|DIV)$/.test(tag) && n.parentNode && n.parentNode.tagName === 'LI') { kids(n); out += ' '; return; } // a paragraph inside a list item stays on the item's line
+    if (/^(P|DIV|UL|OL|TABLE|BLOCKQUOTE|HR|SECTION|ARTICLE)$/.test(tag)) { out += '\n\n'; kids(n); out += '\n\n'; return; }
+    kids(n);
+  };
+  walk(el);
+  let t = out.split(TICKS).map((x, i) => i % 2 ? x : x.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n')).join(TICKS).trim(); // never touch the inside of a code block (its indentation matters)
+  if (!t) t = (el.innerText || '').trim();
+  return { n: els.length, t };
+};
+// END mdPeek
 const siteOf = p => { try { const h = new URL(p.url).hostname, k = Object.keys(SITE).sort((a, b) => b.length - a.length).find(k => h === k || h.endsWith('.' + k)); return k ? SITE[k] : {}; } catch { return {}; } };
 const HINTS = { 'chat.deepseek.com': '.ds-markdown', 'gemini.google.com': 'model-response message-content, .model-response-text' }; // known reply containers (used only if present on the page)
 const BOILER = /^(New chat|AI-generated, for reference only|Copy|Regenerate|Share|Like|Dislike|Retry|Read aloud|Edit message)$/i;
@@ -327,7 +360,7 @@ async function doAsk(p, prompt, dbg, conv, retry = true, info = {}) {
     const text = warm ? lastMsg : full;
     let rsel = cl(p.responseSel), hinted = false;
     if (!rsel) { try { rsel = HINTS[new URL(p.url).hostname] || ''; hinted = !!rsel; } catch {} }
-    const peek = s => page.evaluate(sel => { const e = document.querySelectorAll(sel), l = e[e.length - 1]; return { n: e.length, t: l ? l.innerText : '' }; }, s).catch(() => null);
+    const peek = s => page.evaluate(mdPeek, s).catch(() => null);
     let n0 = 0, prev0 = ''; if (rsel) { const r0 = await peek(rsel); if (r0) { n0 = r0.n; prev0 = r0.t.trim(); } }
     const before = await page.evaluate(() => document.body.innerText);
     let footer = null, footerTries = 0; // the page's static footer, measured once our message shows up

@@ -265,6 +265,7 @@ html,body{overscroll-behavior:none}
 .crdp{display:grid;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px);gap:4px}
 .crdp .u{grid-area:1/2}.crdp .l{grid-area:2/1}.crdp .r{grid-area:2/3}.crdp .d{grid-area:3/2}
 .crab{display:flex;gap:12px;margin-bottom:6px}.crab button{width:62px;height:62px;font-size:20px}
+.msg .cb{border:1px solid var(--ln);border-radius:12px;overflow:hidden;background:var(--s2);margin:8px 0;text-align:left}.cbh{display:flex;align-items:center;gap:6px;padding:7px 9px;border-bottom:1px solid var(--ln)}.cbh span{flex:1;font-size:12px;color:var(--mu)}.cbh button{font-size:12px;padding:4px 10px;border-radius:9px;border:1px solid var(--ln);background:transparent;color:var(--tx)}.cbh .cbp{color:var(--a2);border-color:var(--a1)}.msg .cb pre{margin:0;border:0;border-radius:0;background:var(--ink);max-height:150px;overflow:auto}.msg .cb.open pre{max-height:none}.cbm{padding:7px;text-align:center;font-size:12px;color:var(--a2);border-top:1px solid var(--ln);cursor:pointer}
 </style>
 </head>
 <body>
@@ -448,8 +449,36 @@ function extract(t){
 function md(t){
   t=extract(t).text;
   const parts=esc(t).split(FENCE);
-  return parts.map((s,i)=>i%2?`<pre><code>${s.replace(/^[a-z0-9+#-]*\n/i,'')}</code></pre>`:s.replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>')).join('');
+  return parts.map((s,i)=>{
+    if(!(i%2))return s.replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>');
+    const m=s.match(/^([a-z0-9+#-]*)\n/i),lang=m?m[1].toLowerCase():'',code=m?s.slice(m[0].length):s,n=code.replace(/\n+$/,'').split('\n').length;
+    const runnable=/^(html?|svg|js|javascript)$/.test(lang)||(!lang&&/^\s*(&lt;!doctype html|&lt;html)/i.test(code));
+    return `<div class="cb"><div class="cbh"><span>${lang||'code'} \u00b7 ${n} line${n>1?'s':''}</span><button data-cb="copy">Copy</button>${runnable?'<button data-cb="run" class="cbp">Preview</button>':''}<button data-cb="save">Save</button></div><pre><code>${code.replace(/\n+$/,'')}</code></pre>${n>8?`<div class="cbm" data-cb="more">Show all ${n} lines</div>`:''}</div>`}).join('');
 }
+/* code blocks in chat: Copy, Preview (HTML / SVG / JavaScript run in a sandbox) and Save */
+function codeDoc(code,lang){
+  if(/^(js|javascript)$/.test(lang))return '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font:14px monospace;padding:12px;background:#111;color:#e5e7eb"><pre id="o" style="white-space:pre-wrap"></pre><script>(function(){var o=document.getElementById("o");function w(a){o.textContent+=Array.prototype.map.call(a,function(x){try{return typeof x==="object"?JSON.stringify(x,null,2):String(x)}catch(e){return String(x)}}).join(" ")+"\\n"}console.log=function(){w(arguments)};console.error=function(){w(["ERROR:"].concat([].slice.call(arguments)))};window.onerror=function(m){w(["ERROR:",m])};try{(0,eval)('+JSON.stringify(code).replace(/</g,'\\u003c')+')}catch(e){w(["ERROR:",e.message])}})()<\/script>';
+  if(lang==='svg')return '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0;display:flex;justify-content:center;align-items:center;min-height:100vh;background:#fff">'+code;
+  return /<html|<!doctype/i.test(code)?code:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body>'+code;
+}
+function runCode(code,lang){
+  const o=document.createElement('div');o.className='crfull';
+  o.innerHTML='<button id="crx" aria-label="Close preview">\u00d7</button><iframe sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock" allow="fullscreen; clipboard-write; autoplay" title="Preview"></iframe>';
+  document.body.appendChild(o);o.querySelector('iframe').srcdoc=codeDoc(code,lang);o.querySelector('#crx').onclick=()=>o.remove();
+}
+function saveCode(code,lang){
+  const ext={html:'html',htm:'html',svg:'svg',js:'js',javascript:'js',python:'py',py:'py',css:'css',json:'json',ts:'ts',typescript:'ts',bash:'sh',sh:'sh',java:'java',cpp:'cpp',c:'c',go:'go',rust:'rs',sql:'sql',php:'php',kotlin:'kt',swift:'swift',yaml:'yml'}[lang]||'txt',name='code.'+ext;
+  try{if(A&&typeof A.shareText==='function'){A.shareText(name,code);return}}catch{}
+  try{const u=URL.createObjectURL(new Blob([code],{type:'text/plain'})),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);toast('Saved '+name)}catch{copyText(code)}
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest&&e.target.closest('[data-cb]');if(!b)return;const box=b.closest('.cb');if(!box)return;
+  const code=box.querySelector('code').textContent,head=box.querySelector('.cbh span').textContent,lang=head.split(' ')[0],kind=b.dataset.cb;
+  if(kind==='copy')copyText(code);
+  else if(kind==='more'){box.classList.toggle('open');b.textContent=box.classList.contains('open')?'Show less':'Show all '+(head.match(/(\d+) line/)||[0,''])[1]+' lines'}
+  else if(kind==='run')runCode(code,lang);
+  else if(kind==='save')saveCode(code,lang);
+});
 Object.assign(ICON,{cam:'<svg viewBox="0 0 24 24"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',clip:'<svg viewBox="0 0 24 24"><path d="M21 12.5l-8.5 8.5a5 5 0 01-7-7L14 5.5a3.5 3.5 0 015 5l-8.6 8.6a2 2 0 01-2.8-2.8l7.8-7.8"/></svg>'});
 const SCREEN=new Set(['read_screen','tap','type','scroll','back','home']);
 const ctlLive=()=>{try{return !!(A&&A.ctlOn&&A.ctlOn()&&A.a11yConnected&&A.a11yConnected())}catch{return false}};

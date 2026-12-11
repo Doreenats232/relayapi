@@ -350,6 +350,19 @@ public class MainActivity extends Activity {
     private class Bridge {
         @JavascriptInterface public String server() { return base; }
         @JavascriptInterface public void setIcons(String json) { IconCache.save(MainActivity.this, json); }
+        @JavascriptInterface public void shareText(final String title, final String text) {
+            MainActivity.this.runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_SEND);
+                    i.setType("text/plain");
+                    i.putExtra(Intent.EXTRA_SUBJECT, title);
+                    i.putExtra(Intent.EXTRA_TEXT, text);
+                    Intent c = Intent.createChooser(i, "Save or share " + title);
+                    c.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    MainActivity.this.startActivity(c);
+                } catch (Exception ignored) { }
+            });
+        }
 
         @JavascriptInterface public String version() {
             try {

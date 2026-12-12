@@ -177,12 +177,16 @@ const searchCache = new Map(), searchHits = {};
 async function webSearch(q) {
   const key = q.toLowerCase(), c = searchCache.get(key); if (c && Date.now() - c.t < 3e5) return c.r;
   const news = /\b(news|today|latest|score|scores|match|matches|fixture|fixtures|result|results|standings|price|prices|rate|weather|breaking|tonight|yesterday)\b/i.test(q);
-  const tries = [
-    async () => parseDDG(await getText('https://html.duckduckgo.com/html/', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'q=' + encodeURIComponent(q) })),
-    async () => parseBing(await getText('https://www.bing.com/search?setlang=en&q=' + encodeURIComponent(q))),
-    async () => parseNewsRss(await getText('https://news.google.com/rss/search?hl=en&q=' + encodeURIComponent(q))),
-  ];
-  if (news) tries.unshift(tries.pop()); // news-like questions: Google News first
+  const J = o => JSON.parse(o), E = process.env;
+  const keyTries = []; // a free search key (set on Render) gives real Google/Brave results; sites that block servers can't stop it
+  if (E.SERPER_API_KEY) keyTries.push(async () => (J(await getText('https://google.serper.dev/search', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': E.SERPER_API_KEY }, body: JSON.stringify({ q, num: 6 }) })).organic || []).map(r => ({ title: decodeHtml(r.title), url: r.link, snippet: decodeHtml(r.snippet) })));
+  if (E.TAVILY_API_KEY) keyTries.push(async () => (J(await getText('https://api.tavily.com/search', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + E.TAVILY_API_KEY }, body: JSON.stringify({ api_key: E.TAVILY_API_KEY, query: q, max_results: 6 }) })).results || []).map(r => ({ title: decodeHtml(r.title), url: r.url, snippet: decodeHtml(String(r.content || '').slice(0, 300)) })));
+  if (E.BRAVE_API_KEY) keyTries.push(async () => ((J(await getText('https://api.search.brave.com/res/v1/web/search?count=6&q=' + encodeURIComponent(q), { headers: { 'x-subscription-token': E.BRAVE_API_KEY, accept: 'application/json' } })).web || {}).results || []).map(r => ({ title: decodeHtml(r.title), url: r.url, snippet: decodeHtml(r.description) })));
+  const ddg = async () => parseDDG(await getText('https://html.duckduckgo.com/html/', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'q=' + encodeURIComponent(q) }));
+  const bing = async () => parseBing(await getText('https://www.bing.com/search?setlang=en&q=' + encodeURIComponent(q)));
+  const rss = async () => parseNewsRss(await getText('https://news.google.com/rss/search?hl=en&q=' + encodeURIComponent(q)));
+  const wiki = async () => (J(await getText('https://en.wikipedia.org/w/rest.php/v1/search/page?limit=5&q=' + encodeURIComponent(q))).pages || []).map(p => ({ title: decodeHtml(p.title), url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(p.key), snippet: decodeHtml(p.excerpt || p.description) }));
+  const tries = [...keyTries, ...(news ? [rss, ddg, bing, wiki] : [ddg, bing, rss, wiki])]; // news-like questions: Google News first
   let res = [], lastErr = '';
   for (const t of tries) { try { res = await t(); if (res.length) break; } catch (e) { lastErr = e.message; } }
   if (!res.length && lastErr) throw new Error(lastErr);

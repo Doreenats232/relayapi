@@ -829,14 +829,14 @@ public class MainActivity extends Activity {
 
     /** Short names people say -> the app id. The first entry of each row is the package, the rest are names for it. */
     private static final String[][] APP_ALIASES = {
-        {"com.instagram.android", "ig", "insta", "instagram", "instagrm", "instagrma"},
+        {"com.instagram.android", "ig", "insta", "instagram", "instagrm", "instagrma", "~com.instagram.lite"},
         {"com.whatsapp.w4b", "wa business", "whatsapp business", "business whatsapp", "wab", "wa biz", "whatsapp biz"},
-        {"com.whatsapp", "wa", "whatsapp", "whats app", "watsapp", "whatsap"},
+        {"com.whatsapp", "wa", "whatsapp", "whats app", "watsapp", "whatsap", "~com.whatsapp.w4b"},
         {"com.google.android.youtube", "yt", "youtube", "you tube", "utube"},
         {"com.google.android.apps.youtube.music", "yt music", "youtube music"},
-        {"com.facebook.katana", "fb", "facebook", "face book"},
-        {"com.facebook.orca", "messenger", "fb messenger", "facebook messenger"},
-        {"com.zhiliaoapp.musically", "tiktok", "tik tok", "tt"},
+        {"com.facebook.katana", "fb", "facebook", "face book", "~com.facebook.lite"},
+        {"com.facebook.orca", "messenger", "fb messenger", "facebook messenger", "~com.facebook.mlite"},
+        {"com.zhiliaoapp.musically", "tiktok", "tik tok", "tt", "~com.zhiliaoapp.musically.go"},
         {"com.zhiliaoapp.musically.go", "tiktok lite", "tik tok lite"},
         {"com.snapchat.android", "snap", "snapchat"},
         {"com.twitter.android", "twitter", "x", "tweet"},
@@ -879,12 +879,14 @@ public class MainActivity extends Activity {
             boolean hit = false;
             String longest = g[1];
             for (int k = 1; k < g.length; k++) {
+                if (g[k].startsWith("~")) continue; // "~package" = a sibling app (Business / Lite) to use when the main one is not installed
                 String al = norm(g[k]);
                 if (al.equals(want) || al.replace(" ", "").equals(wantC)) hit = true;
                 if (g[k].length() > longest.length()) longest = g[k];
             }
             if (!hit) continue;
             for (ResolveInfo r : apps) if (r.activityInfo.packageName.equals(g[0])) return r;
+            for (int k = 1; k < g.length; k++) if (g[k].startsWith("~")) for (ResolveInfo r : apps) if (r.activityInfo.packageName.equals(g[k].substring(1))) return r;
             want = norm(longest); // not installed under that id: look for it by its full name instead
             wantC = want.replace(" ", "");
             break;
@@ -949,6 +951,28 @@ public class MainActivity extends Activity {
                 i.putExtra(Intent.EXTRA_TEXT, a.optString("body"));
                 launch(i);
                 return "Email draft opened";
+            case "whatsapp": { // open a chat with the message already typed (WhatsApp or WhatsApp Business); the user presses send
+                String num = resolveNumber(a);
+                String digits = num.replaceAll("[^0-9+]", "");
+                if (!digits.startsWith("+")) {
+                    String iso = "";
+                    try { iso = ((android.telephony.TelephonyManager) getSystemService(TELEPHONY_SERVICE)).getNetworkCountryIso(); } catch (Exception ignored) { }
+                    if (iso == null || iso.isEmpty()) iso = Locale.getDefault().getCountry();
+                    String e164 = android.telephony.PhoneNumberUtils.formatNumberToE164(digits, iso == null ? "" : iso.toUpperCase(Locale.ROOT));
+                    if (e164 != null) digits = e164;
+                }
+                digits = digits.replaceAll("[^0-9]", "");
+                if (digits.startsWith("00")) digits = digits.substring(2);
+                PackageManager wpm = getPackageManager();
+                boolean wantBiz = a.optBoolean("business", false) || a.optString("app").toLowerCase(Locale.ROOT).contains("business");
+                String[] order = wantBiz ? new String[]{"com.whatsapp.w4b", "com.whatsapp"} : new String[]{"com.whatsapp", "com.whatsapp.w4b"};
+                String pkg = null;
+                for (String p : order) if (wpm.getLaunchIntentForPackage(p) != null) { pkg = p; break; }
+                i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + digits + "?text=" + Uri.encode(a.optString("text", a.optString("body", "")))));
+                if (pkg != null) i.setPackage(pkg);
+                launch(i);
+                return (pkg == null ? "Opened the WhatsApp link" : "Opened " + (pkg.endsWith("w4b") ? "WhatsApp Business" : "WhatsApp")) + " with the message ready. Press send.";
+            }
             case "search":
                 launch(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(a.optString("query")))));
                 return "Searching";

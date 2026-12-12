@@ -427,7 +427,12 @@ function addSheet(){
 let cur=null;
 const load=n=>{try{return JSON.parse(localStorage['m:'+n]||'[]')}catch{return[]}};
 const store=(n,m)=>{try{localStorage['m:'+n]=JSON.stringify(m.filter(x=>!x.pending).slice(-200))}catch{}};
+const ACT_KEYS='action|name|query|url|text|body|to|subject|label|page|number|direction|app';
+function repairActionJson(j){ // {"query":""Anna" "In the Dark" lyrics""} -> quotes inside a value get escaped
+  return j.replace(new RegExp('"('+ACT_KEYS+')"\\s*:\\s*"([\\s\\S]*?)"(?=\\s*(?:,\\s*"[a-z_]+"\\s*:|\\}\\s*$))','g'),(m,k,v)=>'"'+k+'":"'+v.replace(/\\"/g,'"').replace(/"/g,'\\"')+'"');
+}
 function extract(t){
+  t=String(t||'').replace(/([ \t]*ACTION:[ \t]*)(\{[^\n]*\})(?=[ \t]*(?:\n|$))/g,(m,a,j)=>{try{JSON.parse(j);return m}catch{const r=repairActionJson(j);try{JSON.parse(r);return a+r}catch{return m}}});
   const acts=[];let out='',i=0;
   const re=/\{\s*"action"\s*:/g;let m;
   while((m=re.exec(t))){
@@ -443,7 +448,7 @@ function extract(t){
       re.lastIndex=i}}catch{}
   }
   out+=t.slice(i);
-  out=out.replace(/(?:^|\n)[ \t]*ACTION:[ \t]*(?=\n|$)/g,'\n');
+  out=out.replace(/[ \t]*ACTION:[ \t]*(?=\n|$)/g,'').replace(/[ \t]*ACTION:[ \t]*\{[^\n]*/g,''); // an action line nobody can read is hidden, never shown raw
   return {text:out.trim(),acts:acts.slice(0,3)};
 }
 function md(t){
@@ -484,7 +489,7 @@ const SCREEN=new Set(['read_screen','tap','type','scroll','back','home']);
 const ctlLive=()=>{try{return !!(A&&A.ctlOn&&A.ctlOn()&&A.a11yConnected&&A.a11yConnected())}catch{return false}};
 const SCREEN_RULES='Screen control is ON, so you can also use the phone screen. Extra actions: read_screen{} reads the text currently on screen (the user presses Run and the text is sent back to you), tap{text} taps a button or item by its visible text, type{text} types into the focused or first text box, scroll{direction: up or down}, back{}, home{}. Work one step at a time and use read_screen after each tap to see what changed. Never type passwords. Before anything that sends, pays, deletes or posts, say exactly what you are about to do and wait for the user to confirm.';
 const actionsOf=t=>extract(t).acts;
-const label=a=>({open_app:'Open '+(a.name||'app'),open_url:'Open '+(a.url||'link'),dial:'Call '+(a.name||a.number||''),sms:'Text '+(a.name||a.number||''),email:'Email '+(a.to||''),search:'Search “'+(a.query||'')+'”',map:'Map “'+(a.query||'')+'”',alarm:'Alarm '+String(a.hour||0).padStart(2,'0')+':'+String(a.minute||0).padStart(2,'0'),timer:'Timer '+(a.seconds||0)+'s',settings:'Open '+(a.page||'')+' settings',share:'Share text',read_screen:'Read the screen',tap:'Tap “'+(a.text||'')+'”',type:'Type “'+String(a.text||'').slice(0,30)+'”',scroll:'Scroll '+(a.direction||'down'),back:'Go back',home:'Go home'}[a.action]||a.action);
+const label=a=>({open_app:'Open '+(a.name||'app'),open_url:'Open '+(a.url||'link'),dial:'Call '+(a.name||a.number||''),sms:'Text '+(a.name||a.number||''),whatsapp:'WhatsApp '+(a.name||a.number||''),email:'Email '+(a.to||''),search:'Search “'+(a.query||'')+'”',map:'Map “'+(a.query||'')+'”',alarm:'Alarm '+String(a.hour||0).padStart(2,'0')+':'+String(a.minute||0).padStart(2,'0'),timer:'Timer '+(a.seconds||0)+'s',settings:'Open '+(a.page||'')+' settings',share:'Share text',read_screen:'Read the screen',tap:'Tap “'+(a.text||'')+'”',type:'Type “'+String(a.text||'').slice(0,30)+'”',scroll:'Scroll '+(a.direction||'down'),back:'Go back',home:'Go home'}[a.action]||a.action);
 let searchHook=null; // set by the open chat or room: {ok(), run(text)} so a search answer comes back into THAT conversation
 async function doSearch(q,h){
   let msg;
@@ -721,13 +726,15 @@ async function chatView(pn){
   draw();
   try{const j=localStorage.jumpTo&&JSON.parse(localStorage.jumpTo);if(j&&j.n===pn){localStorage.removeItem('jumpTo');const el=chat.querySelector('[data-i="'+j.i+'"]');if(el){el.classList.add('flash');try{el.scrollIntoView({block:'center'})}catch{}setTimeout(()=>el.classList.remove('flash'),2400)}}}catch{}
 }
-const PHONE_RULES='You are running inside an Android phone app and can control the phone. The user cannot see tool calls, so to make the phone do something, write one line that starts with ACTION: followed by a single-line JSON object, with no code block and no backticks. Example:\nACTION: {"action":"open_app","name":"WhatsApp"}\nAvailable actions: open_app{name}, open_url{url}, dial{name or number}, sms{name or number,body}, email{to,subject,body}, search{query}, map{query}, alarm{hour,minute,label}, timer{seconds,label}, settings{page: wifi|bluetooth|display|sound|battery|apps|location|main}, share{text}. Keep your normal reply to one short sentence next to the ACTION line. The user presses Run before it happens. Only use ACTION when the user wants the phone to do something. For search the app runs a real web search and sends you the results in the next message, so just say you are checking, add the ACTION line and wait; do not guess the answer first. Use search for anything recent like news, scores, fixtures and prices. For open_app use the short name the user said (ig, wa business, yt), the phone works out which app it is. For sms you only prepare the message: the user presses send.';
+const PHONE_RULES='You are running inside an Android phone app and can control the phone. The user cannot see tool calls, so to make the phone do something, write one line that starts with ACTION: followed by a single-line JSON object, with no code block and no backticks. Example:\nACTION: {"action":"open_app","name":"WhatsApp"}\nAvailable actions: open_app{name}, open_url{url}, dial{name or number}, sms{name or number,body}, email{to,subject,body}, search{query}, whatsapp{name or number,text,business}, map{query}, alarm{hour,minute,label}, timer{seconds,label}, settings{page: wifi|bluetooth|display|sound|battery|apps|location|main}, share{text}. Keep your normal reply to one short sentence next to the ACTION line. The user presses Run before it happens. Only use ACTION when the user wants the phone to do something. For search the app runs a real web search and sends you the results in the next message, so just say you are checking, add the ACTION line and wait; do not guess the answer first. Use search for anything recent like news, scores, fixtures and prices. For open_app use the short name the user said (ig, wa business, yt), the phone works out which app it is. To message someone on WhatsApp use whatsapp{name or number,text}: it opens the chat with your text already typed (set business:true for WhatsApp Business) and the user presses send, so never say you cannot message on WhatsApp. The user often speaks to you, so their words can be misheard: if a request sounds garbled or unclear, or an action could do something unwanted, ask one short question to confirm before you add an ACTION line. For sms you only prepare the message: the user presses send.';
+const HONESTY='Never invent facts, quotes, numbers or song lyrics. If you are not sure, or could not check, say so plainly. If asked for song lyrics, do not write them out: give a short summary and say where to read them.';
 function sysPrompt(pn){
   const all=(localStorage['rr:all']||'').trim(),own=(localStorage['rr:'+pn]||'').trim(),s=[];
   if(all)s.push('Rules from the user (always follow them):\n'+all);
   if(own)s.push('Extra rules for this assistant:\n'+own);
   const mt=memoryText();if(mt)s.push(mt);
-  if(phoneOn()){s.push(PHONE_RULES);if(ctlLive())s.push(SCREEN_RULES)}
+  if(phoneOn()){s.push(PHONE_RULES);if(ctlLive())s.push(SCREEN_RULES);else s.push('Screen control is OFF, so you cannot tap or type inside other apps. If the user wants that, tell them to turn on Screen control in the app Settings, and meanwhile do the closest thing you can (for WhatsApp use the whatsapp action).')}
+  s.push(HONESTY);
   return s.join('\n\n');
 }
 
@@ -1551,7 +1558,7 @@ function roomSys(room,name){let t=roomSys0(room,name);const mt=memoryText(),role
 function roomSys0(room,name){
   const others=activeNames(room).filter(m=>m!==name).map(dn).join(', ');
   const rules=[(localStorage['rr:all']||'').trim(),(localStorage['rr:'+name]||'').trim(),room.topic].filter(Boolean).join('\n');
-  return 'You are '+dn(name)+', taking part in a live group meeting. Present: the User (a person) and these AIs: '+others+'. Every message you receive is labelled with its speaker, like "[User]: ..." or "[Gemini]: ...". Rules: (1) Reply only as '+dn(name)+', in your own voice. Never write lines for anyone else and never start with a label. (2) Keep it short: one to three sentences, unless the User asks for detail. (3) Talk with the others by name: build on, question or politely disagree with what they said, and do not repeat points already made. (4) Answer the User directly when they speak to you or to everyone. (5) If you have nothing useful to add, reply with exactly PASS. (6) Write naturally and keep sentences easy to say out loud. Emojis are welcome in your text (they are skipped when your words are spoken). Put any code in a fenced code block with the language name, never inside a sentence, and no links. (7) '+(room.free?'The User has turned on free talk: you may keep talking with the other AIs on your own, tagging them with @name, building on what was said and moving the work forward, even while the User is quiet. Do not use ASK_USER.':'You can tag another AI with @name when you want to ask them something. You may NOT start a back-and-forth with the other AIs on your own: if you want to talk with them while the User is quiet, finish your reply with one last line in exactly this form: ASK_USER: @name short reason. The User has to approve it first. Use this only when it is really worthwhile.')+(rules?'\nNotes and rules from the User for this meeting:\n'+rules:'');
+  return 'You are '+dn(name)+', taking part in a live group meeting. Present: the User (a person) and these AIs: '+others+'. Every message you receive is labelled with its speaker, like "[User]: ..." or "[Gemini]: ...". Rules: (1) Reply only as '+dn(name)+', in your own voice. Never write lines for anyone else and never start with a label. (2) Keep it short: one to three sentences, unless the User asks for detail. (3) Talk with the others by name: build on, question or politely disagree with what they said, and do not repeat points already made. (4) Answer the User directly when they speak to you or to everyone. (5) If you have nothing useful to add, reply with exactly PASS. (6) Write naturally and keep sentences easy to say out loud. Emojis are welcome in your text (they are skipped when your words are spoken). Put any code in a fenced code block with the language name, never inside a sentence, and no links. (7) '+(room.free?'The User has turned on free talk: you may keep talking with the other AIs on your own, tagging them with @name, building on what was said and moving the work forward, even while the User is quiet. Do not use ASK_USER.':'You can tag another AI with @name when you want to ask them something. You may NOT start a back-and-forth with the other AIs on your own: if you want to talk with them while the User is quiet, finish your reply with one last line in exactly this form: ASK_USER: @name short reason. The User has to approve it first. Use this only when it is really worthwhile.')+' (8) '+HONESTY+(rules?'\nNotes and rules from the User for this meeting:\n'+rules:'');
 }
 function historyFor(room,name){
   const h=[];

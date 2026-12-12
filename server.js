@@ -166,6 +166,35 @@ function auth(req, res, next) {
 }
 
 // ---------- providers ----------
+// ---- web search for the AIs: the app asks here, the results go back to the AI inside the chat (so Chrome never has to open) ----
+const decodeHtml = s => String(s || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&#x27;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (m, n) => String.fromCharCode(+n)).replace(/\s+/g, ' ').trim();
+const SEARCH_UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
+const parseDDG = html => { const out = [], re = /<a[^>]+class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>([\s\S]*?)(?=<a[^>]+class="result__a"|$)/g; let m; while ((m = re.exec(html)) && out.length < 6) { let url = decodeHtml(m[1]); const u = /[?&]uddg=([^&]+)/.exec(m[1]); if (u) { try { url = decodeURIComponent(u[1]); } catch { } } else if (url.startsWith('//')) url = 'https:' + url; const sn = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/.exec(m[3]); out.push({ title: decodeHtml(m[2]), url, snippet: sn ? decodeHtml(sn[1]) : '' }); } return out.filter(r => r.title && /^https?:/.test(r.url)); };
+const parseBing = html => { const out = []; for (const b of html.split(/<li class="b_algo"/).slice(1, 8)) { const a = /<h2[^>]*><a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(b), p = /<p[^>]*>([\s\S]*?)<\/p>/.exec(b); if (a) out.push({ title: decodeHtml(a[2]), url: decodeHtml(a[1]), snippet: p ? decodeHtml(p[1]) : '' }); } return out.filter(r => /^https?:/.test(r.url)); };
+const parseNewsRss = xml => [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 6).map(m => { const g = t => { const x = new RegExp('<' + t + '(?:\\s[^>]*)?>([\\s\\S]*?)</' + t + '>').exec(m[1]); return x ? decodeHtml(x[1].replace(/<!\[CDATA\[|\]\]>/g, '')) : ''; }; return { title: g('title'), url: g('link'), snippet: [g('source'), g('pubDate')].filter(Boolean).join(', ') }; }).filter(r => r.title);
+const getText = async (url, opt = {}) => { const r = await fetch(url, { ...opt, headers: { 'user-agent': SEARCH_UA, 'accept-language': 'en', ...(opt.headers || {}) }, signal: AbortSignal.timeout(9000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); };
+const searchCache = new Map(), searchHits = {};
+async function webSearch(q) {
+  const key = q.toLowerCase(), c = searchCache.get(key); if (c && Date.now() - c.t < 3e5) return c.r;
+  const news = /\b(news|today|latest|score|scores|match|matches|fixture|fixtures|result|results|standings|price|prices|rate|weather|breaking|tonight|yesterday)\b/i.test(q);
+  const tries = [
+    async () => parseDDG(await getText('https://html.duckduckgo.com/html/', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'q=' + encodeURIComponent(q) })),
+    async () => parseBing(await getText('https://www.bing.com/search?setlang=en&q=' + encodeURIComponent(q))),
+    async () => parseNewsRss(await getText('https://news.google.com/rss/search?hl=en&q=' + encodeURIComponent(q))),
+  ];
+  if (news) tries.unshift(tries.pop()); // news-like questions: Google News first
+  let res = [], lastErr = '';
+  for (const t of tries) { try { res = await t(); if (res.length) break; } catch (e) { lastErr = e.message; } }
+  if (!res.length && lastErr) throw new Error(lastErr);
+  res = res.slice(0, 6); searchCache.set(key, { t: Date.now(), r: res }); if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
+  return res;
+}
+app.get('/api/search', auth, async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 200); if (!q) return res.status(400).json({ error: 'Nothing to search for' });
+  const m = Math.floor(Date.now() / 6e4), b = searchHits[req.uid] && searchHits[req.uid].m === m ? searchHits[req.uid] : (searchHits[req.uid] = { m, n: 0 });
+  if (++b.n > 10) return res.status(429).json({ error: 'Too many searches, wait a minute' });
+  try { res.json({ query: q, results: await webSearch(q) }); } catch (e) { console.log('search failed:', e.message); res.status(502).json({ error: 'The search could not run (' + e.message + ')' }); }
+});
 // ---- DeepSeek account chats (view / delete from the dashboard) ----
 const ownProv = (req, res) => { const p = db.providers.find(x => x.id === req.params.id && x.userId === req.uid); if (!p) res.status(404).json({ error: 'Provider not found' }); else if (!B.isDS(p)) res.status(400).json({ error: 'The chat viewer works for DeepSeek providers only for now' }); else return p; };
 const chatErr = (p, res, e) => { console.log('chat viewer:', e.message); if (/session expired/i.test(e.message)) { p.health = { ok: false, at: Date.now(), err: e.message.slice(0, 160) }; save(); } res.status(502).json({ error: e.message }); };

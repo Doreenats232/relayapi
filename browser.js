@@ -354,7 +354,7 @@ async function doAsk(p, prompt, dbg, conv, retry = true, info = {}) {
         if (!(await fi.count())) throw new Error('no upload button found');
         await fi.last().setInputFiles(info.files.map(f => ({ name: String(f.name).replace(/[^\w.\- ]/g, '_').slice(0, 80), mimeType: f.type || 'application/octet-stream', buffer: Buffer.from(String(f.b64), 'base64') })), { timeout: 15000 });
         step('Files attached', true, info.files.map(f => f.name).join(', '));
-        await page.waitForTimeout(3500);
+        await page.waitForTimeout(Math.min(15000, 3500 + Math.round(info.files.reduce((n, f) => n + String(f.b64 || '').length * 0.75, 0) / 150000) * 1000)); // bigger pictures need longer to upload before sending
       } catch (e) { throw new Error("This site's chat box did not accept the file through the relay (" + String(e.message).split('\n')[0] + '). Try a different site or send text only.'); }
     }
     const text = warm ? lastMsg : full;

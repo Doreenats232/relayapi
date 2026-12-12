@@ -827,23 +827,103 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    /** Short names people say -> the app id. The first entry of each row is the package, the rest are names for it. */
+    private static final String[][] APP_ALIASES = {
+        {"com.instagram.android", "ig", "insta", "instagram", "instagrm", "instagrma"},
+        {"com.whatsapp.w4b", "wa business", "whatsapp business", "business whatsapp", "wab", "wa biz", "whatsapp biz"},
+        {"com.whatsapp", "wa", "whatsapp", "whats app", "watsapp", "whatsap"},
+        {"com.google.android.youtube", "yt", "youtube", "you tube", "utube"},
+        {"com.google.android.apps.youtube.music", "yt music", "youtube music"},
+        {"com.facebook.katana", "fb", "facebook", "face book"},
+        {"com.facebook.orca", "messenger", "fb messenger", "facebook messenger"},
+        {"com.zhiliaoapp.musically", "tiktok", "tik tok", "tt"},
+        {"com.zhiliaoapp.musically.go", "tiktok lite", "tik tok lite"},
+        {"com.snapchat.android", "snap", "snapchat"},
+        {"com.twitter.android", "twitter", "x", "tweet"},
+        {"org.telegram.messenger", "tg", "telegram"},
+        {"com.google.android.gm", "gmail", "mail", "g mail"},
+        {"com.google.android.apps.maps", "maps", "google maps", "gmaps"},
+        {"com.android.chrome", "chrome", "browser", "google chrome"},
+        {"com.google.android.apps.photos", "photos", "google photos"},
+        {"com.android.vending", "play store", "playstore", "google play", "store"},
+        {"com.spotify.music", "spotify", "music"},
+        {"com.netflix.mediaclient", "netflix"},
+        {"us.zoom.videomeet", "zoom"},
+        {"com.google.android.apps.meetings", "meet", "google meet"},
+        {"com.google.android.apps.docs", "drive", "google drive"},
+        {"com.google.android.calculator", "calculator", "calc"},
+        {"com.google.android.deskclock", "clock", "alarm clock"},
+        {"com.google.android.dialer", "phone", "dialer"},
+        {"com.google.android.apps.messaging", "messages", "sms", "texts"}
+    };
+
+    private static String norm(String s) { return s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim(); }
+
+    private static int lev(String a, String b) {
+        int[] p = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) p[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            int[] c = new int[b.length() + 1];
+            c[0] = i;
+            for (int j = 1; j <= b.length(); j++)
+                c[j] = Math.min(Math.min(p[j] + 1, c[j - 1] + 1), p[j - 1] + (a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1));
+            p = c;
+        }
+        return p[b.length()];
+    }
+
+    /** "ig", "wa business", "yt", a typo... -> the installed app. Null (and the closest names in hint) when nothing fits. */
+    private static ResolveInfo findApp(PackageManager pm, List<ResolveInfo> apps, String wantRaw, StringBuilder hint) {
+        String want = norm(wantRaw), wantC = want.replace(" ", "");
+        for (String[] g : APP_ALIASES) {
+            boolean hit = false;
+            String longest = g[1];
+            for (int k = 1; k < g.length; k++) {
+                String al = norm(g[k]);
+                if (al.equals(want) || al.replace(" ", "").equals(wantC)) hit = true;
+                if (g[k].length() > longest.length()) longest = g[k];
+            }
+            if (!hit) continue;
+            for (ResolveInfo r : apps) if (r.activityInfo.packageName.equals(g[0])) return r;
+            want = norm(longest); // not installed under that id: look for it by its full name instead
+            wantC = want.replace(" ", "");
+            break;
+        }
+        ResolveInfo best = null;
+        int bestScore = 0, bestLen = 0;
+        for (ResolveInfo r : apps) {
+            String label = norm(String.valueOf(r.loadLabel(pm))), lc = label.replace(" ", "");
+            int sc = 0;
+            if (lc.equals(wantC)) sc = 100;
+            else if (wantC.length() >= 2 && lc.startsWith(wantC)) sc = 80 - Math.min(20, lc.length() - wantC.length());
+            else if (want.length() >= 3 && label.contains(want)) sc = 60;
+            else if (lc.length() >= 3 && wantC.contains(lc)) sc = 50;
+            else if (wantC.length() >= 4 && lev(lc, wantC) <= (wantC.length() >= 7 ? 2 : 1)) sc = 40;
+            if (sc > bestScore || (sc == bestScore && sc > 0 && label.length() < bestLen)) { bestScore = sc; best = r; bestLen = label.length(); }
+        }
+        if (best == null && hint != null) {
+            final String wc = wantC;
+            final PackageManager fpm = pm;
+            List<ResolveInfo> sorted = new java.util.ArrayList<>(apps);
+            java.util.Collections.sort(sorted, (x, y) -> lev(norm(String.valueOf(x.loadLabel(fpm))).replace(" ", ""), wc) - lev(norm(String.valueOf(y.loadLabel(fpm))).replace(" ", ""), wc));
+            for (int k = 0; k < Math.min(3, sorted.size()); k++) hint.append(k > 0 ? ", " : "").append(sorted.get(k).loadLabel(pm));
+        }
+        return best;
+    }
+
     private String doAction(JSONObject a) throws Exception {
         String act = a.optString("action");
         Intent i;
         switch (act) {
             case "open_app": {
-                String want = a.optString("name").toLowerCase(Locale.ROOT).trim();
+                String want = a.optString("name").trim();
                 if (want.isEmpty()) return "No app name given";
                 PackageManager pm = getPackageManager();
                 Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
                 List<ResolveInfo> apps = pm.queryIntentActivities(main, 0);
-                ResolveInfo best = null;
-                for (ResolveInfo r : apps) {
-                    String l = String.valueOf(r.loadLabel(pm)).toLowerCase(Locale.ROOT);
-                    if (l.equals(want)) { best = r; break; }
-                    if (best == null && (l.contains(want) || want.contains(l))) best = r;
-                }
-                if (best == null) return "Could not find an app called " + a.optString("name");
+                StringBuilder hint = new StringBuilder();
+                ResolveInfo best = findApp(pm, apps, want, hint);
+                if (best == null) return "Could not find an app called " + want + (hint.length() > 0 ? ". Closest installed apps: " + hint : "");
                 i = pm.getLaunchIntentForPackage(best.activityInfo.packageName);
                 if (i == null) return "Could not open that app";
                 launch(i);

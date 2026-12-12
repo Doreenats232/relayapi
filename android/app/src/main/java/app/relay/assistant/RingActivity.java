@@ -81,7 +81,7 @@ public class RingActivity extends Activity {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setPadding(dp(24), dp(64), dp(24), dp(56));
         GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                call ? new int[]{Color.parseColor("#0B1419"), Color.parseColor("#0A1014")} : new int[]{Color.parseColor("#5a0f18"), Color.parseColor("#0C0D14")});
+                call ? new int[]{Color.parseColor("#14464a"), Color.parseColor("#0C0D14")} : new int[]{Color.parseColor("#5a0f18"), Color.parseColor("#0C0D14")});
         root.setBackground(bg);
 
         if (call) buildCall(root); else buildAlarm(root);
@@ -106,7 +106,7 @@ public class RingActivity extends Activity {
         f.addView(letter, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         final ImageView img = new ImageView(this);
         img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        img.setPadding(dp(64), dp(64), dp(64), dp(64));
+        img.setPadding(dp(48), dp(48), dp(48), dp(48));
         img.setVisibility(View.GONE);
         f.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         final String host = IconCache.hostFor(this, ai);
@@ -186,15 +186,17 @@ public class RingActivity extends Activity {
 
     private void buildCall(LinearLayout root) {
         boolean video = "video".equals(type);
-        String name = ai.isEmpty() ? "Relay" : Character.toUpperCase(ai.charAt(0)) + ai.substring(1);
+        String nick = IconCache.nickFor(this, ai);
+        String name = !nick.isEmpty() ? nick : (ai.isEmpty() ? "Relay" : Character.toUpperCase(ai.charAt(0)) + ai.substring(1));
         root.setClipChildren(false);
-        TextView nm = text(name, 30, Color.WHITE, true);
-        nm.setPadding(0, dp(8), 0, dp(6));
+        root.addView(text("Relay " + (video ? "video" : "audio") + " call", 15, Color.parseColor("#9AA3B8"), false));
+        TextView nm = text(name, 36, Color.WHITE, true);
+        nm.setPadding(0, dp(12), 0, dp(6));
         root.addView(nm);
-        root.addView(text("Relay " + (video ? "video" : "voice") + " call", 17, Color.parseColor("#AEB6C1"), false));
+        root.addView(text("Incoming call\u2026", 16, Color.parseColor("#9AA3B8"), false));
 
-        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(250), dp(250));
-        ap.topMargin = dp(70);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(190), dp(190));
+        ap.topMargin = dp(44);
         root.addView(avatar(name), ap);
 
         if (!say.isEmpty()) {
@@ -223,30 +225,17 @@ public class RingActivity extends Activity {
         View spacer = new View(this);
         root.addView(spacer, new LinearLayout.LayoutParams(1, 0, 1f));
 
-        final TextView capAns = text("Swipe up to accept", 14, Color.parseColor("#AEB6C1"), false);
-        FrameLayout decB = circleBtn(R.drawable.ic_call_end, 0xFFE8153D);
+        FrameLayout decB = circleBtn(R.drawable.ic_call_end, 0xFFE5484D);
         decB.setOnClickListener(v -> { RingService.stop(this); finish(); });
-        FrameLayout ansB = circleBtn(video ? R.drawable.ic_videocam : R.drawable.ic_call, 0xFF22A559);
-        FrameLayout msgB = circleBtn(R.drawable.ic_chat, 0xFF2B3136);
-        msgB.setOnClickListener(v -> {
-            RingService.stop(this);
-            try {
-                Intent mi = new Intent(this, MainActivity.class);
-                mi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                startActivity(mi);
-            } catch (Exception ignored) { }
-            finish();
-        });
+        FrameLayout ansB = circleBtn(video ? R.drawable.ic_videocam : R.drawable.ic_call, 0xFF22C55E);
+        ansB.setOnClickListener(v -> answer());
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
-        row.setClipChildren(false);
-        row.addView(column(decB, text("Decline", 14, Color.parseColor("#AEB6C1"), false)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(column(ansB, capAns), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
-        row.addView(column(msgB, text("Message", 14, Color.parseColor("#AEB6C1"), false)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(column(decB, text("Decline", 14, Color.parseColor("#9AA3B8"), false)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(column(ansB, text("Answer", 14, Color.parseColor("#9AA3B8"), false)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        swipeToAnswer(ansB, capAns);
     }
 
     private void buildAlarm(LinearLayout root) {

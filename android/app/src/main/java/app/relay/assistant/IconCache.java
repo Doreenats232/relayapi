@@ -30,11 +30,22 @@ final class IconCache {
             new Thread(() -> {
                 Iterator<String> it = o.keys();
                 while (it.hasNext()) {
-                    String host = o.optString(it.next());
+                    String key = it.next();
+                    if (key.startsWith("nick:")) continue; // nicknames share this map
+                    String host = o.optString(key);
                     if (!host.isEmpty()) get(app, host);
                 }
             }).start();
         } catch (Exception ignored) { }
+    }
+
+    /** The name this AI chose (or you gave it), shown on the call screen. Empty if none. */
+    static String nickFor(Context c, String ai) {
+        try {
+            JSONObject o = new JSONObject(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("map", "{}"));
+            return o.optString("nick:" + ai, "");
+        } catch (Exception ignored) { }
+        return "";
     }
 
     static String hostFor(Context c, String ai) {

@@ -1313,7 +1313,7 @@ function ask(msg,okLabel){return new Promise(res=>{const v=sheet(`<h2 style="fon
   v.querySelector('#ano').onclick=()=>fin(false);v.querySelector('#ayes').onclick=()=>fin(true);
   new MutationObserver((m,o)=>{if(!document.body.contains(v)){o.disconnect();fin(false)}}).observe(document.body,{childList:true})})}
 /* provider logos: the site's own icon, letter badge underneath as fallback */
-function pushIcons(){try{if(A&&typeof A.setIcons==='function'){const m={};(providers||[]).forEach(p=>{try{m[p.name]=new URL(p.url).hostname}catch{}});A.setIcons(JSON.stringify(m))}}catch{}}
+function pushIcons(){try{if(A&&typeof A.setIcons==='function'){const m={};(providers||[]).forEach(p=>{try{m[p.name]=new URL(p.url).hostname}catch{}if(nickOf(p.name))m['nick:'+p.name]=nickOf(p.name)});A.setIcons(JSON.stringify(m))}}catch{}}
 function logo(n,size,color){size=size||22;let h='';const p=(providers||[]).find(x=>x.name===n);try{h=new URL(p.url).hostname}catch{}
   return `<span class="lgw" style="width:${size}px;height:${size}px;font-size:${Math.round(size*.5)}px;color:${color||'var(--a2)'}">${esc((n||'?')[0].toUpperCase())}${h?`<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(h)}&sz=128" alt="" onerror="this.remove()">`:''}</span>`}
 /* ---------- AI rooms: a meeting where the AIs and you talk ---------- */
@@ -1327,6 +1327,19 @@ Object.assign(ICON,{
 const RC={},RTS={},COLORS=['#8b7bff','#36d6ff','#ff9f6b','#5eead4','#f472b6','#facc15','#a3e635'];
 const VPRESETS=[{p:1,r:1},{p:.8,r:.95},{p:1.25,r:1.05},{p:.9,r:1.12},{p:1.1,r:.9},{p:.72,r:1}];
 const cap=s=>s?s[0].toUpperCase()+s.slice(1):s, sleep=ms=>new Promise(r=>setTimeout(r,ms));
+/* names: every AI can have a nickname (picked by it, or typed by you). It is shown everywhere and understood in typing and speech */
+const nickOf=pv=>localStorage['nick:'+pv]||'';
+function dn(x){return cap(nickOf(x)||x)}
+const aliasOf=(room,w)=>{w=String(w).toLowerCase();return room.members.find(m=>m===w||nickOf(m).toLowerCase()===w)||w}; // @ash -> deepseek2
+function detectNick(room,name,t){ // an AI says "I will go by Ash" after the user talked about names
+  try{
+    if(nickOf(name))return '';
+    const lastU=[...room.msgs].reverse().find(m=>m.who==='user');if(!lastU||!/\bnames?\b|\bcall(ed)?\b/i.test(lastU.content))return '';
+    const m=String(t).match(/\bI(?:['\u2019]ll| will)\s+(?:take the name|go by|go with the name|use the name|be called)\s+([A-Z][a-z]{2,14})\b/);if(!m)return '';
+    const nk=m[1];if(room.members.some(x=>x.toLowerCase()===nk.toLowerCase()||nickOf(x).toLowerCase()===nk.toLowerCase()))return '';
+    localStorage['nick:'+name]=nk;return nk;
+  }catch{return ''}
+}
 const roomIds=()=>{try{return JSON.parse(localStorage.rooms||'[]')}catch{return[]}};
 function getRoom(id){if(RC[id])return RC[id];try{const r=JSON.parse(localStorage['room:'+id]||'null');if(r)RC[id]=r;return r}catch{return null}}
 function saveRoom(r){try{localStorage['room:'+r.id]=JSON.stringify(Object.assign({},r,{msgs:r.msgs.slice(-300)}))}catch{}}
@@ -1352,15 +1365,16 @@ const WAKE_FILL=new Set(['hey','hi','ok','okay','yo','hello','oh','hay']);
 function wakeMatch(text,names){ // {rest} = what was said besides the name, or null when the name was not said
   const toks=String(text||'').trim().split(/\s+/).filter(Boolean);if(!toks.length)return null;
   const nt=toks.map(wakeNorm),clean=s=>s.replace(/^[,.:;!?\s-]+/,'').replace(/[,\s]+$/,'');
-  for(const raw of names){const n=wakeNorm(raw);if(!n)continue;const nw=n.split(' ').length,len=n.replace(/ /g,'').length,tol=len>=7?2:len>=4?1:0;
+  for(const raw of names){const n=wakeNorm(raw);if(!n)continue;const nw=n.split(' ').length,len=n.replace(/ /g,'').length,tol=/\d/.test(n)?0:len>=7?2:len>=4?1:0;
     let i=0;while(i<2&&i<nt.length&&WAKE_FILL.has(nt[i]))i++;
     if(i+nw<=nt.length&&wakeLev(nt.slice(i,i+nw).join(' '),n)<=tol)return{rest:clean(toks.slice(i+nw).join(' '))}; // at the start (after "hey"): a close spelling is fine
     for(let j=0;j+nw<=nt.length;j++)if(nt.slice(j,j+nw).join(' ')===n)return{rest:clean(toks.filter((_,k)=>k<j||k>=j+nw).join(' '))}} // anywhere else: only the exact name
   return null}
-const wnGet=pv=>(localStorage['wn:'+pv]||'').split(',').map(s=>s.trim()).filter(Boolean); // each AI can have its own spoken name(s)
+const wnGet=pv=>[...new Set([...(localStorage['wn:'+pv]||'').split(',').map(s=>s.trim()).filter(Boolean),nickOf(pv)].filter(Boolean))]; // each AI can have its own spoken name(s), and its nickname is always one of them
+const wnRoom=pv=>[...new Set([...wnGet(pv),pv,pv.replace(/([a-z])(\d)/gi,'$1 $2')].filter(Boolean))]; // in a room it also answers to its provider name (deepseek, deepseek 2)
 const soloWake=pv=>{const a=wnGet(pv);return a.length?a:wakeNames()}; // one-to-one call: this AI's own name, else the old shared name
 function wakeFind(toks,nt,names){ // [start,end) of the first place one of these names is said, or null
-  for(const raw of names){const n=wakeNorm(raw);if(!n)continue;const nw=n.split(' ').length,len=n.replace(/ /g,'').length,tol=len>=7?2:len>=4?1:0;
+  for(const raw of names){const n=wakeNorm(raw);if(!n)continue;const nw=n.split(' ').length,len=n.replace(/ /g,'').length,tol=/\d/.test(n)?0:len>=7?2:len>=4?1:0;
     let i=0;while(i<2&&i<nt.length&&WAKE_FILL.has(nt[i]))i++;
     if(i+nw<=nt.length&&wakeLev(nt.slice(i,i+nw).join(' '),n)<=tol)return[i,i+nw];
     for(let j=0;j+nw<=nt.length;j++)if(nt.slice(j,j+nw).join(' ')===n)return[j,j+nw]}
@@ -1368,7 +1382,8 @@ function wakeFind(toks,nt,names){ // [start,end) of the first place one of these
 const WAKE_ALL=new Set(['everyone','everybody','team','guys']);
 function roomWake(members,text){ // which AIs were called by name -> {who:[providers] or 'all', rest}; null when nobody was called
   const toks=String(text||'').trim().split(/\s+/).filter(Boolean),nt=toks.map(wakeNorm),hits=[];
-  for(const m of members){const r=wakeFind(toks,nt,wnGet(m));if(r)hits.push({m,r})}
+  for(const m of members){const r=wakeFind(toks,nt,wnRoom(m));if(r)hits.push({m,r})}
+  hits.splice(0,hits.length,...hits.filter(x=>!hits.some(y=>y!==x&&y.r[0]<=x.r[0]&&y.r[1]>=x.r[1]&&(y.r[1]-y.r[0])>(x.r[1]-x.r[0])))); // "deepseek 2" also contains "deepseek": keep only the longer, more exact name
   const all=nt.findIndex(t=>WAKE_ALL.has(t));
   if(!hits.length&&all<0)return null;
   const drop=new Set();hits.forEach(x=>{for(let k=x.r[0];k<x.r[1];k++)drop.add(k)});if(!hits.length)drop.add(all);
@@ -1380,11 +1395,11 @@ function wakeBeep(ac){try{navigator.vibrate&&navigator.vibrate(25)}catch{}try{if
 function quickItems(){
   const u=jget('use',{}),names=providers.map(p=>p.name).sort((a,b)=>((u[b]||{}).ok||0)-((u[a]||{}).ok||0));
   const def=localStorage.qcAi&&names.includes(localStorage.qcAi)?localStorage.qcAi:names[0];if(!def)return null;
-  const items=[{ai:def,type:'audio',label:'Call '+cap(def)},{ai:def,type:'video',label:'Video call '+cap(def)}];
-  names.filter(n=>n!==def).slice(0,2).forEach(n=>items.push({ai:n,type:'audio',label:'Call '+cap(n)}));
+  const items=[{ai:def,type:'audio',label:'Call '+dn(def)},{ai:def,type:'video',label:'Video call '+dn(def)}];
+  names.filter(n=>n!==def).slice(0,2).forEach(n=>items.push({ai:n,type:'audio',label:'Call '+dn(n)}));
   return{items,tile:{ai:def,type:localStorage.qcType==='video'?'video':'audio'}}}
 async function pushQuick(){try{if(!(A&&A.quickSet))return;if(!providers.length)providers=await api('/api/providers');const q=quickItems();if(q)A.quickSet(JSON.stringify(q))}catch{}}
-async function checkSignedOut(){try{const ps=await api('/api/providers');providers=ps;ps.forEach(p=>{if(p.sessionExpired){const k='exp:'+p.name,at=String((p.health&&p.health.at)||1);if(localStorage[k]!==at){localStorage[k]=at;notifyDone('Log in again',cap(p.name)+' signed out. Open Relay and log in to it again.')}}else localStorage.removeItem('exp:'+p.name)})}catch{}}
+async function checkSignedOut(){try{const ps=await api('/api/providers');providers=ps;ps.forEach(p=>{if(p.sessionExpired){const k='exp:'+p.name,at=String((p.health&&p.health.at)||1);if(localStorage[k]!==at){localStorage[k]=at;notifyDone('Log in again',dn(p.name)+' signed out. Open Relay and log in to it again.')}}else localStorage.removeItem('exp:'+p.name)})}catch{}}
 const wakeBgMap=()=>{const m={};providers.forEach(p=>{const a=wnGet(p.name);if(a.length)m[p.name]=a});return m};
 async function pushWakeBg(){try{if(!(A&&A.wakeBgSet))return;if(!providers.length)providers=await api('/api/providers');const map=wakeBgMap();A.wakeBgSet(JSON.stringify({on:localStorage.wbg==='1'&&Object.keys(map).length>0,map}))}catch{}}
 async function wakeSheet(done,who,prov,members){ // the names panel: a voice call (one AI), a room call (its AIs) or Settings (all AIs)
@@ -1392,7 +1407,7 @@ async function wakeSheet(done,who,prov,members){ // the names panel: a voice cal
   const list=prov?[prov]:(members||providers.map(p=>p.name));
   let on=localStorage.wakeOn==='1'&&list.some(n=>soloWake(n).length>0&&(prov||wnGet(n).length>0)),fl=wakeFollowSec();
   const intro=prov?`In a voice call (the sparkle button in a chat) the AI keeps listening, but ${esc(who||'it')} only answers after it hears its name, like \u201cMiles, what is the weather?\u201d. Add spellings your phone might hear, separated by commas.`:`Give each AI its own name. In a voice call, whoever you call by name answers: \u201cMiles, what do you think?\u201d. Call two names to hear two AIs, or say \u201ceveryone\u201d for all of them. Add spellings your phone might hear, separated by commas.`;
-  const w=sheet(`<h2>Wake names</h2><p class="mu">${intro}</p>${list.map(n=>`<label class="fld"><span>${esc(cap(n))}</span><input class="in" data-pn="${esc(n)}" placeholder="Miles, Myles" value="${esc((prov?soloWake(n):wnGet(n)).join(', '))}"></label>`).join('')}<div class="sec" style="margin-top:16px">Only answer to a name</div><div class="chips"><button class="chip" data-w="1">On</button><button class="chip" data-w="0">Off</button></div><div class="sec">After a reply, keep listening without the name</div><div class="chips">${[0,10,20,30].map(s=>`<button class="chip" data-f="${s}">${s?s+' seconds':'Off'}</button>`).join('')}</div><button class="btn" id="wsv" style="margin-top:16px;width:100%">Done</button>`);
+  const w=sheet(`<h2>Wake names</h2><p class="mu">${intro}</p>${list.map(n=>`<label class="fld"><span>${esc(dn(n))}</span><input class="in" data-pn="${esc(n)}" placeholder="Miles, Myles" value="${esc((prov?soloWake(n):wnGet(n)).join(', '))}"></label>`).join('')}<div class="sec" style="margin-top:16px">Only answer to a name</div><div class="chips"><button class="chip" data-w="1">On</button><button class="chip" data-w="0">Off</button></div><div class="sec">After a reply, keep listening without the name</div><div class="chips">${[0,10,20,30].map(s=>`<button class="chip" data-f="${s}">${s?s+' seconds':'Off'}</button>`).join('')}</div><button class="btn" id="wsv" style="margin-top:16px;width:100%">Done</button>`);
   const paint=()=>{w.querySelectorAll('[data-w]').forEach(b=>b.classList.toggle('on',(b.dataset.w==='1')===on));w.querySelectorAll('[data-f]').forEach(b=>b.classList.toggle('on',+b.dataset.f===fl))};paint();
   w.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>{on=b.dataset.w==='1';paint()});
   w.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{fl=+b.dataset.f;paint()});
@@ -1522,25 +1537,26 @@ function roomSys(room,name){let t=roomSys0(room,name);const mt=memoryText(),role
     if(ctlLive())t+=' '+SCREEN_RULES}
   return t}
 function roomSys0(room,name){
-  const others=activeNames(room).filter(m=>m!==name).map(cap).join(', ');
+  const others=activeNames(room).filter(m=>m!==name).map(dn).join(', ');
   const rules=[(localStorage['rr:all']||'').trim(),(localStorage['rr:'+name]||'').trim(),room.topic].filter(Boolean).join('\n');
-  return 'You are '+cap(name)+', taking part in a live group meeting. Present: the User (a person) and these AIs: '+others+'. Every message you receive is labelled with its speaker, like "[User]: ..." or "[Gemini]: ...". Rules: (1) Reply only as '+cap(name)+', in your own voice. Never write lines for anyone else and never start with a label. (2) Keep it short: one to three sentences, unless the User asks for detail. (3) Talk with the others by name: build on, question or politely disagree with what they said, and do not repeat points already made. (4) Answer the User directly when they speak to you or to everyone. (5) If you have nothing useful to add, reply with exactly PASS. (6) Write naturally and keep sentences easy to say out loud. Emojis are welcome in your text (they are skipped when your words are spoken). Put any code in a fenced code block with the language name, never inside a sentence, and no links. (7) '+(room.free?'The User has turned on free talk: you may keep talking with the other AIs on your own, tagging them with @name, building on what was said and moving the work forward, even while the User is quiet. Do not use ASK_USER.':'You can tag another AI with @name when you want to ask them something. You may NOT start a back-and-forth with the other AIs on your own: if you want to talk with them while the User is quiet, finish your reply with one last line in exactly this form: ASK_USER: @name short reason. The User has to approve it first. Use this only when it is really worthwhile.')+(rules?'\nNotes and rules from the User for this meeting:\n'+rules:'');
+  return 'You are '+dn(name)+', taking part in a live group meeting. Present: the User (a person) and these AIs: '+others+'. Every message you receive is labelled with its speaker, like "[User]: ..." or "[Gemini]: ...". Rules: (1) Reply only as '+dn(name)+', in your own voice. Never write lines for anyone else and never start with a label. (2) Keep it short: one to three sentences, unless the User asks for detail. (3) Talk with the others by name: build on, question or politely disagree with what they said, and do not repeat points already made. (4) Answer the User directly when they speak to you or to everyone. (5) If you have nothing useful to add, reply with exactly PASS. (6) Write naturally and keep sentences easy to say out loud. Emojis are welcome in your text (they are skipped when your words are spoken). Put any code in a fenced code block with the language name, never inside a sentence, and no links. (7) '+(room.free?'The User has turned on free talk: you may keep talking with the other AIs on your own, tagging them with @name, building on what was said and moving the work forward, even while the User is quiet. Do not use ASK_USER.':'You can tag another AI with @name when you want to ask them something. You may NOT start a back-and-forth with the other AIs on your own: if you want to talk with them while the User is quiet, finish your reply with one last line in exactly this form: ASK_USER: @name short reason. The User has to approve it first. Use this only when it is really worthwhile.')+(rules?'\nNotes and rules from the User for this meeting:\n'+rules:'');
 }
 function historyFor(room,name){
   const h=[];
   for(const m of room.msgs){
     if(m.who==='system')continue;
     if(m.who===name)h.push({role:'assistant',content:m.pass?'PASS':(m.content+(m.ask?'\nASK_USER: '+m.ask.reason:'')).trim()});
-    else if(!m.pass){const ex=m.who==='user'?{text:m.content,acts:[]}:extract(m.content);h.push({role:'user',content:'['+(m.who==='user'?'User':cap(m.who))+']: '+ex.text+(ex.acts.length?' [sent a phone action: '+ex.acts.map(label).join(', ')+']':'')})}
+    else if(!m.pass){const ex=m.who==='user'?{text:m.content,acts:[]}:extract(m.content);h.push({role:'user',content:'['+(m.who==='user'?'User':dn(m.who))+']: '+ex.text+(ex.acts.length?' [sent a phone action: '+ex.acts.map(label).join(', ')+']':'')})}
   }
   return h.slice(-40);
 }
 function cleanReply(t,name,room){
-  t=String(t||'').replace(new RegExp('^\\s*\\[?\\*{0,2}'+name+'\\*{0,2}\\]?\\s*:\\s*','i'),'');
-  const others=room.members.filter(m=>m!==name).concat(['user']);
+  const nm=n=>n+(nickOf(n)?'|'+nickOf(n).replace(/[^a-z0-9]/gi,'.'):'');
+  t=String(t||'').replace(new RegExp('^\\s*\\[?\\*{0,2}(?:'+nm(name)+')\\*{0,2}\\]?\\s*:\\s*','i'),'');
+  const others=room.members.filter(m=>m!==name).map(nm).concat(['user']);
   const k=t.search(new RegExp('\\n\\s*\\[?\\*{0,2}(?:'+others.join('|')+')\\*{0,2}\\]?\\s*:','i'));
   if(k>0)t=t.slice(0,k);
-  return t.replace(/\*\*|__|`/g,'').trim();
+  return t.replace(/\*\*|__/g,'').trim(); // backticks stay: they are the code blocks
 }
 /* one generation at a time across the whole room: this is what stops the AIs colliding */
 function generate(R,name,noAsk){const job=R.lock.then(()=>doGen(R,name,noAsk)).then(r=>{if(r.err)useStat(name,false,r.err);else if(r.text)useStat(name,true);return r});R.lock=job.catch(()=>{});return job}
@@ -1559,22 +1575,33 @@ async function doGen(R,name,noAsk){
     if(ask&&(noAsk||getRoom(R.id).msgs.some(m=>m.ask&&m.ask.status==='pending')))ask=null;
     if(!t&&!ask)return {err:'No reply came back. Check that this AI is still signed in.'};
     if(!ask&&/^PASS\b/i.test(t))return {pass:true};
-    return {text:t,ask};
+    return {text:t,ask,nick:detectNick(getRoom(R.id),name,t)};
   }catch(e){R.typing=null;if(e&&e.name==='AbortError')return {skip:true};return {err:e.message}}
 }
 async function speakAs(R,n,text){
-  const room=getRoom(R.id);R.speaking=n;if(R.vm)R.vm.caption=cap(n)+': '+text;refresh(R);
+  const room=getRoom(R.id);R.speaking=n;if(R.vm)R.vm.caption=dn(n)+': '+text;refresh(R);
   await Voice.speak(text,voiceOf(room,n));
   if(R.speaking===n)R.speaking=null;refresh(R);
 }
 function mkAsk(room,n,reason){
-  const low=reason.toLowerCase(),to=room.members.filter(m=>m!==n&&new RegExp('(^|[^a-z0-9])@?'+m.replace(/[^a-z0-9]/gi,'.')+'([^a-z0-9]|$)').test(low));
+  const low=reason.toLowerCase(),to=room.members.filter(m=>m!==n&&new RegExp('(^|[^a-z0-9])@?('+m.replace(/[^a-z0-9]/gi,'.')+(nickOf(m)?'|'+nickOf(m).toLowerCase().replace(/[^a-z0-9]/gi,'.'):'')+')([^a-z0-9]|$)').test(low));
   return {reason:reason.replace(/@/g,''),to,status:'pending'}}
+function namesSheet(R){
+  const room=getRoom(R.id);
+  const v=sheet(`<h2>Names</h2><div class="mu" style="font-size:13px;margin-bottom:8px">Give each AI a name. Type it with @ or say it (also on calls) and that AI answers.</div>`+room.members.map(n=>`<label class="fld"><span>${esc(cap(n))}</span><input class="in" data-n="${esc(n)}" value="${esc(nickOf(n))}" placeholder="${esc(cap(n))}"></label>`).join('')+`<button class="btn alt" id="nmp">Let them pick their own names</button><button class="btn" id="nms" style="margin-top:8px">Save</button>`);
+  v.querySelector('#nms').onclick=()=>{
+    const used=new Set();let bad='';
+    v.querySelectorAll('input[data-n]').forEach(i=>{const k=cap(i.value.trim().replace(/[^A-Za-z0-9]/g,'').slice(0,15));if(k){if(used.has(k.toLowerCase())||room.members.some(m=>m!==i.dataset.n&&m===k.toLowerCase()))bad=k;used.add(k.toLowerCase())}});
+    if(bad){toast('"'+bad+'" is used twice. Give each AI its own name.');return}
+    v.querySelectorAll('input[data-n]').forEach(i=>{const k=cap(i.value.trim().replace(/[^A-Za-z0-9]/g,'').slice(0,15));if(k)localStorage['nick:'+i.dataset.n]=k;else delete localStorage['nick:'+i.dataset.n]});
+    v.remove();pushIcons();drawBar(R);refresh(R)};
+  v.querySelector('#nmp').onclick=()=>{v.remove();converse(R,'@all Everyone: pick a short one-word name you would like to be called, a different one for each of you, and say it like this: I will go by <Name>.',{})};
+}
 function pushMsg(R,room,n,res,auto){
-  const m={who:n,content:res.text||''};if(res.ask)m.ask=mkAsk(room,n,res.ask);notifyDone(room.name+' · '+cap(n),extract(res.text||'').text+(res.ask?' (wants to talk with the others)':''));
-  if(auto&&phoneOn()&&!askFirst()){m.done={};actionsOf(m.content).forEach((a,k)=>{if(!SCREEN.has(a.action))m.done[k]=runAction(a)})}
-  room.msgs.push(m);saveRoom(room);refresh(R);return m}
-const askLine=(room,m)=>m.ask?' '+cap(m.who)+' would like to talk with '+(m.ask.to.length?m.ask.to.map(cap).join(' and '):'the others')+' on their own. Say yes or no.':''
+  const m={who:n,content:res.text||''};if(res.ask)m.ask=mkAsk(room,n,res.ask);notifyDone(room.name+' · '+dn(n),extract(res.text||'').text+(res.ask?' (wants to talk with the others)':''));
+  if(auto&&room.autoAct&&phoneOn()&&!askFirst()){m.done={};actionsOf(m.content).forEach((a,k)=>{if(!SCREEN.has(a.action))m.done[k]=runAction(a)})}
+  room.msgs.push(m);if(res.nick){room.msgs.push({who:'system',content:cap(n)+' will be called '+res.nick+' from now on. Type or say "'+res.nick+'" to talk to it.'});pushIcons()}saveRoom(room);refresh(R);return m}
+const askLine=(room,m)=>m.ask?' '+dn(m.who)+' would like to talk with '+(m.ask.to.length?m.ask.to.map(dn).join(' and '):'the others')+' on their own. Say yes or no.':''
 /* one round of replies to what the user just said */
 async function runTurns(R,my,order,opts){
   R.active++;
@@ -1585,7 +1612,7 @@ async function runTurns(R,my,order,opts){
       const res=await generate(R,n,false);
       if(R.run!==my)break;
       if(res.skip||res.pass)continue;
-      if(res.err){room.msgs.push({who:'system',content:cap(n)+': '+res.err});saveRoom(room);refresh(R);continue}
+      if(res.err){room.msgs.push({who:'system',content:dn(n)+': '+res.err});saveRoom(room);refresh(R);continue}
       const m=pushMsg(R,room,n,res,true),say=(extract(res.text).text+askLine(room,m)).trim();
       if(opts.speak&&say)chain=chain.then(()=>R.run===my?speakAs(R,n,say):null);
     }
@@ -1607,10 +1634,10 @@ async function chatLoop(R,my,first,opts,max){
       if(R.run!==my)break;
       count++;
       if(res.skip){if(++idle>=act.length)break;last=n;continue}
-      if(res.err){room.msgs.push({who:'system',content:cap(n)+': '+res.err});saveRoom(room);refresh(R);break}
+      if(res.err){room.msgs.push({who:'system',content:dn(n)+': '+res.err});saveRoom(room);refresh(R);break}
       if(res.pass){last=n;if(++idle>=act.length)break;continue}
       idle=0;last=n;pushMsg(R,room,n,res);
-      const tagged=[...res.text.toLowerCase().matchAll(/@([a-z0-9-]+)/g)].map(x=>x[1]).filter(x=>act.includes(x)&&x!==n);
+      const tagged=[...res.text.toLowerCase().matchAll(/@([a-z0-9-]+)/g)].map(x=>aliasOf(getRoom(R.id),x[1])).filter(x=>act.includes(x)&&x!==n);
       if(tagged.length)next=tagged.concat(next);
       const say=extract(res.text).text;if(opts.speak&&say)chain=chain.then(()=>R.run===my?speakAs(R,n,say):null);
     }
@@ -1636,7 +1663,8 @@ async function converse(R,text,opts){
     if(/^\s*(no|nope|nah|not now|don'?t|stop)\b/i.test(text))return answerAsk(R,pm,false,opts);
     pm.ask.status='skipped';
   }
-  const asked=[...text.toLowerCase().matchAll(/@([a-z0-9-]+)/g)].map(x=>x[1]);
+  const asked=[...text.toLowerCase().matchAll(/@([a-z0-9-]+)/g)].map(x=>aliasOf(room,x[1]));
+  if(!asked.length){const lead=text.trim().replace(/^(?:hey|hi|ok|okay|yo|hello)[\s,]+/i,'').match(/^([a-z0-9-]+)\b/i);if(lead){const w=aliasOf(room,lead[1]);if(room.members.includes(w))asked.push(w)}} // "Ash, what do you think?" 
   const act=activeNames(room);
   if(!act.length){toast('Everyone is muted. Tap a speaker icon to let an AI talk.');return}
   const named=act.filter(n=>asked.includes(n));
@@ -1669,14 +1697,14 @@ function roomsTab(){
   const ids=roomIds().filter(id=>getRoom(id));
   if(!ids.length){$('#list').innerHTML=`<div class="empty">${orb()}<b style="color:var(--tx);font-size:18px">No rooms yet</b><p>Put two or more AIs in one room. They hear each other, take turns, and you can talk to them by voice or text.</p><button class="btn" id="r2">Create an AI room</button></div>`;$('#r2').onclick=roomSheet;return}
   $('#list').innerHTML=ids.map(id=>{const r=getRoom(id),l=r.msgs.filter(m=>!m.pass&&m.who!=='system').slice(-1)[0];
-    return `<button class="card prov" data-r="${esc(id)}"><div class="lgs">${r.members.slice(0,3).map(n=>logo(n,34)).join('')}</div><div class="m"><b>${esc(r.name)}</b><small>${esc(r.members.map(cap).join(', '))}</small>${l?`<small>${esc((l.who==='user'?'You: ':cap(l.who)+': ')+l.content.replace(/\s+/g,' ').slice(0,60))}</small>`:''}</div></button>`}).join('');
+    return `<button class="card prov" data-r="${esc(id)}"><div class="lgs">${r.members.slice(0,3).map(n=>logo(n,34)).join('')}</div><div class="m"><b>${esc(r.name)}</b><small>${esc(r.members.map(dn).join(', '))}</small>${l?`<small>${esc((l.who==='user'?'You: ':dn(l.who)+': ')+l.content.replace(/\s+/g,' ').slice(0,60))}</small>`:''}</div></button>`}).join('');
   document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>location.hash='#/room/'+b.dataset.r);
 }
 function roomSheet(){
   if(providers.length<2){toast('Add at least two AIs first');return}
   const v=sheet(`<h2>New AI room</h2><label class="fld"><span>Room name</span><input id="rn" class="in" placeholder="Brainstorm"></label>
   <div class="mu" style="font-size:13px;margin-bottom:6px">Who is in the room (pick two or more)</div>
-  <div class="chips" id="rm">${providers.map(p=>`<button class="chip" data-n="${esc(p.name)}">${esc(cap(p.name))}</button>`).join('')}</div>
+  <div class="chips" id="rm">${providers.map(p=>`<button class="chip" data-n="${esc(p.name)}">${esc(dn(p.name))}</button>`).join('')}</div>
   <label class="fld"><span>Topic or rules for this room (optional)</span><textarea id="rtp" class="in" style="min-height:90px"></textarea></label>
   <div class="err" id="rerr"></div><button class="btn" id="rgo">Create room</button>`);
   v.querySelectorAll('#rm .chip').forEach(c=>c.onclick=()=>c.classList.toggle('on'));
@@ -1691,7 +1719,7 @@ function roomSheet(){
 function roomView(id){
   const room=getRoom(id);if(!room){location.hash='#/';return}
   const R=rtOf(id);
-  $('#app').innerHTML=`<div class="top"><button class="ib" id="bk" aria-label="Back">${ICON.back}</button><div style="flex:1;min-width:0"><h1 style="font-size:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(room.name)}</h1><div class="mu" style="font-size:12px">${esc(room.members.map(cap).join(', '))}</div></div><button class="ib" id="mic" aria-label="Voice meeting">${ICON.mic}</button><button class="ib" id="mn" aria-label="Room menu">${ICON.dots}</button></div>
+  $('#app').innerHTML=`<div class="top"><button class="ib" id="bk" aria-label="Back">${ICON.back}</button><div style="flex:1;min-width:0"><h1 style="font-size:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(room.name)}</h1><div class="mu" style="font-size:12px">${esc(room.members.map(dn).join(', '))}</div></div><button class="ib" id="mic" aria-label="Voice meeting">${ICON.mic}</button><button class="ib" id="mn" aria-label="Room menu">${ICON.dots}</button></div>
   <div class="chat" id="chat"></div>
   <div class="rbar" id="rbar"></div>
   <div class="composer"><textarea id="ta" rows="1" placeholder="Say something to the room…"></textarea><button class="send" id="sd" aria-label="Send">${ICON.send}</button></div>`;
@@ -1705,7 +1733,7 @@ function roomView(id){
   $('#mn').onclick=()=>{const v=sheet(`<h2>${esc(room.name)}</h2><button class="row" id="rs"><div class="m"><b>Reset conversation</b><small>Clears the room and starts fresh chats with each AI</small></div></button><button class="row" id="rtp"><div class="m"><b>Topic &amp; rules</b><small>What this room is about, and any rules for it</small></div></button><button class="row" id="rro"><div class="m"><b>Roles &amp; style</b><small>Debate, brainstorm, builder and critic, or your own</small></div></button><button class="row" id="rx"><div class="m"><b>Export transcript</b></div></button><button class="row" id="rd"><div class="m"><b style="color:var(--bad)">Delete room</b></div></button>`);
     v.querySelector('#rro').onclick=()=>{v.remove();rolesSheet(R)};
     v.querySelector('#rtp').onclick=()=>{v.remove();const w=sheet(`<h2>Topic &amp; rules</h2><textarea id="tpx" class="in" style="min-height:120px" placeholder="e.g. Plan my trip. Keep answers under 2 sentences.">${esc(room.topic||'')}</textarea><button class="btn" id="tps" style="margin-top:12px">Save</button>`);w.querySelector('#tps').onclick=()=>{room.topic=w.querySelector('#tpx').value.trim();saveRoom(room);w.remove();toast('Saved')}};
-    v.querySelector('#rx').onclick=()=>{v.remove();exportText(room.name,room.msgs.filter(m=>!m.pass&&!m.hidden&&m.who!=='system').map(m=>(m.who==='user'?'You':cap(m.who))+': '+m.content).join('\n\n'))};
+    v.querySelector('#rx').onclick=()=>{v.remove();exportText(room.name,room.msgs.filter(m=>!m.pass&&!m.hidden&&m.who!=='system').map(m=>(m.who==='user'?'You':dn(m.who))+': '+m.content).join('\n\n'))};
     const wipe=()=>Promise.all(room.members.map(n=>api('/api/playground/reset','POST',{model:n,room:room.id}).catch(()=>{})));
     v.querySelector('#rs').onclick=()=>{stopRoom(R);wipe();room.msgs=[];saveRoom(room);v.remove();drawRoom(R)};
     v.querySelector('#rd').onclick=async()=>{v.remove();if(!(await ask('Delete "'+room.name+'"? Its chats with each AI are cleared too.','Delete')))return;stopRoom(R);localStorage.removeItem('room:'+room.id);delete RC[room.id];delete RTS[room.id];localStorage.rooms=JSON.stringify(roomIds().filter(x=>x!==room.id));wipe();toast('Room deleted');location.hash='#/'}};
@@ -1713,11 +1741,12 @@ function roomView(id){
 }
 function drawBar(R){
   const room=getRoom(R.id),bar=$('#rbar');if(!bar||!room)return;
-  bar.innerHTML=`<button class="chip" id="disc">Let them talk</button><button class="chip ${room.free?'on':''}" id="fr">Free talk</button><button class="chip ${R.judge?'on':''}" id="jb">Best answer</button>`+room.members.map(n=>{const off=isMuted(room,n);return `<span class="mchip ${off?'off':''}"><button class="chip mem" data-n="${esc(n)}">${logo(n,20,colorOf(room,n))}<span style="color:${colorOf(room,n)}">@${esc(n)}</span></button><button class="mt" data-n="${esc(n)}" aria-label="${off?'Unmute':'Mute'} ${esc(n)}">${off?ICON.speakeroff:ICON.speaker}</button></span>`}).join('');
+  bar.innerHTML=`<button class="chip" id="disc">Let them talk</button><button class="chip ${room.free?'on':''}" id="fr">Free talk</button><button class="chip ${R.judge?'on':''}" id="jb">Best answer</button><button class="chip" id="nm">Names</button>`+room.members.map(n=>{const off=isMuted(room,n);return `<span class="mchip ${off?'off':''}"><button class="chip mem" data-n="${esc(n)}">${logo(n,20,colorOf(room,n))}<span style="color:${colorOf(room,n)}">@${esc(n)}</span></button><button class="mt" data-n="${esc(n)}" aria-label="${off?'Unmute':'Mute'} ${esc(n)}">${off?ICON.speakeroff:ICON.speaker}</button></span>`}).join('');
   const ta=$('#ta');
-  bar.querySelectorAll('.mem').forEach(b=>b.onclick=()=>{if(isMuted(room,b.dataset.n)){toast(cap(b.dataset.n)+' is muted. Tap the speaker icon to unmute.');return}ta.value=(ta.value+' @'+b.dataset.n+' ').trimStart();ta.focus()});
+  bar.querySelectorAll('.mem').forEach(b=>b.onclick=()=>{if(isMuted(room,b.dataset.n)){toast(dn(b.dataset.n)+' is muted. Tap the speaker icon to unmute.');return}ta.value=(ta.value+' @'+(nickOf(b.dataset.n)||b.dataset.n)+' ').trimStart();ta.focus()});
   bar.querySelectorAll('.mt').forEach(b=>b.onclick=()=>toggleMute(R,b.dataset.n));
   $('#disc').onclick=()=>{if(room.msgs.length)discuss(R,{});else toast('Say something first')};
+  $('#nm').onclick=()=>namesSheet(R);
   $('#fr').onclick=()=>{room.free=!room.free;saveRoom(room);drawBar(R);toast(room.free?'Free talk on: the AIs keep talking on their own until you tap Stop':'Free talk off: they take turns when you ask')};
   $('#jb').onclick=()=>{R.judge=!R.judge;drawBar(R);toast(R.judge?'Next question: every AI answers, then one picks the best answer':'Best-answer mode off')};
 }
@@ -1730,14 +1759,14 @@ function drawRoom(R){
     if(m.who==='user')return `<div class="msg user">${esc(m.content)}</div>`;
     if(m.who==='system')return `<div class="act done"><span>${esc(m.content)}</span>${authLike(m.content)?'<button class="btn sm" data-go="1">Sign in</button>':''}</div>`;
     const c=colorOf(room,m.who);
-    let o=`<div class="who" style="color:${c}">${logo(m.who,20,c)}<span>${esc(cap(m.who))}</span></div>`;
+    let o=`<div class="who" style="color:${c}">${logo(m.who,20,c)}<span>${esc(dn(m.who))}</span></div>`;
     const ex=extract(m.content||'');
     if(ex.text.trim())o+=`<div class="msg assistant" style="border-color:${c}55">${md(ex.text)}</div>`;
     if(phoneOn()&&ex.acts.length)ex.acts.forEach((a,k)=>{const d=(m.done||{})[k];o+=`<div class="act ${d?'done':''}"><span>${esc(d?label(a)+' — '+String(d).slice(0,80):label(a))}</span>${d?'':`<button class="btn sm" data-ri="${base+j}" data-rk="${k}">Run</button>`}</div>`});
-    if(m.ask){const st=m.ask.status,to=m.ask.to.length?m.ask.to.map(cap).join(' and '):'the others';
-      o+=`<div class="act ${st==='pending'?'':'done'}"><span>${esc(cap(m.who))} would like to talk with ${esc(to)} on their own: ${esc(m.ask.reason)}</span>${st==='pending'?`<button class="btn sm" data-ask="${base+j}" data-y="1">Allow</button><button class="btn sm alt" data-ask="${base+j}" data-y="0">Not now</button>`:`<small>${st==='allowed'?'Allowed':st==='denied'?'Declined':'Skipped'}</small>`}</div>`}
+    if(m.ask){const st=m.ask.status,to=m.ask.to.length?m.ask.to.map(dn).join(' and '):'the others';
+      o+=`<div class="act ${st==='pending'?'':'done'}"><span>${esc(dn(m.who))} would like to talk with ${esc(to)} on their own: ${esc(m.ask.reason)}</span>${st==='pending'?`<button class="btn sm" data-ask="${base+j}" data-y="1">Allow</button><button class="btn sm alt" data-ask="${base+j}" data-y="0">Not now</button>`:`<small>${st==='allowed'?'Allowed':st==='denied'?'Declined':'Skipped'}</small>`}</div>`}
     return o}).join('');
-  if(R.typing)h+=`<div class="who" style="color:${colorOf(room,R.typing)}">${logo(R.typing,20,colorOf(room,R.typing))}<span>${esc(cap(R.typing))}</span></div><div class="msg assistant"><span class="typing"><i></i><i></i><i></i></span></div>`;
+  if(R.typing)h+=`<div class="who" style="color:${colorOf(room,R.typing)}">${logo(R.typing,20,colorOf(room,R.typing))}<span>${esc(dn(R.typing))}</span></div><div class="msg assistant"><span class="typing"><i></i><i></i><i></i></span></div>`;
   if(!h)h=`<div class="empty">${orb()}<b style="color:var(--tx);font-size:18px">${esc(room.name)}</b><p>Talk to everyone, or tap a name to ask one AI. They take turns, one at a time, and hear each other.</p></div>`;
   chat.innerHTML=h;chat.querySelectorAll('[data-ri]').forEach(b=>b.onclick=()=>{const m=room.msgs[+b.dataset.ri],a=actionsOf(m.content)[+b.dataset.rk];if(!a)return;m.done=m.done||{};const res=runAction(a);m.done[b.dataset.rk]=res;saveRoom(room);drawRoom(R);if(a.action==='read_screen'&&!R.active&&!/^(Screen control|Accessibility|Could not)/.test(res))converse(R,'@'+m.who+' Here is what the screen shows:\n'+res,{})});chat.querySelectorAll('[data-ask]').forEach(b=>b.onclick=()=>answerAsk(R,room.msgs[+b.dataset.ask],b.dataset.y==='1',{}));chat.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>location.href='/#/providers');if(near)chat.scrollTop=chat.scrollHeight;
   const sd=$('#sd');if(sd)sd.innerHTML=R.active>0&&!$('#ta').value.trim()?ICON.stop:ICON.send;
@@ -1756,7 +1785,7 @@ function startVoice(R){
   <button class="vorb" id="vorb" aria-label="Tap to interrupt or talk"><span class="vglow"></span><span class="vcore">${ICON.spark}</span></button>
   <div class="vcap" id="vcap"></div>
   <button class="chip vwk" id="vwake"></button>
-  <div class="vpeople">${room.members.map(n=>`<div class="vp" data-n="${esc(n)}"><div class="av" style="color:${colorOf(room,n)}">${logo(n,34,colorOf(room,n))}</div><small>${esc(cap(n))}</small></div>`).join('')}</div><div id="vask"></div>
+  <div class="vpeople">${room.members.map(n=>`<div class="vp" data-n="${esc(n)}"><div class="av" style="color:${colorOf(room,n)}">${logo(n,34,colorOf(room,n))}</div><small>${esc(dn(n))}</small></div>`).join('')}</div><div id="vask"></div>
   <div class="vbtns"><button class="ib big" id="vmute" aria-label="Mute">${ICON.mic}</button><button class="btn sm alt" id="vdisc">Let them talk</button><button class="ib big end" id="vend" aria-label="End">${ICON.x}</button></div>`;
   document.body.appendChild(d);
   d.querySelectorAll('.vp').forEach(p=>p.onclick=()=>toggleMute(R,p.dataset.n));
@@ -1777,12 +1806,12 @@ function vmDraw(R){
   const d=$('#vo');if(!d||!R.vm)return;
   const vm=R.vm,st=R.speaking?'speaking':(R.typing||R.active>0)?'thinking':vm.muted?'muted':vm.idle?'idle':vm.armed?'listening':(vm.wake&&Date.now()>=(vm.follow||0))?'wait':vm.listening?'listening':'idle';
   d.className='vo st-'+st;
-  const names={speaking:cap(R.speaking||'')+' is speaking. Tap to interrupt.',thinking:R.typing?cap(R.typing)+' is thinking…':'They are talking…',muted:'Muted',idle:'Tap the orb and speak',listening:'Listening…',wait:'Say a name: '+getRoom(R.id).members.map(n=>wnGet(n)[0]).filter(Boolean).join(', ')};
+  const names={speaking:dn(R.speaking||'')+' is speaking. Tap to interrupt.',thinking:R.typing?dn(R.typing)+' is thinking…':'They are talking…',muted:'Muted',idle:'Tap the orb and speak',listening:'Listening…',wait:'Say a name: '+getRoom(R.id).members.map(n=>wnGet(n)[0]).filter(Boolean).join(', ')};
   $('#vst').textContent=names[st];$('#vcap').textContent=vm.caption||'';
-  d.querySelectorAll('.vp').forEach(p=>{p.classList.toggle('on',p.dataset.n===(R.speaking||R.typing));p.classList.toggle('muted',isMuted(getRoom(R.id),p.dataset.n));const s=p.querySelector('small'),nm=wnGet(p.dataset.n)[0];if(s)s.textContent=vm.wake&&nm?nm:cap(p.dataset.n)});
+  d.querySelectorAll('.vp').forEach(p=>{p.classList.toggle('on',p.dataset.n===(R.speaking||R.typing));p.classList.toggle('muted',isMuted(getRoom(R.id),p.dataset.n));const s=p.querySelector('small'),nm=wnGet(p.dataset.n)[0];if(s)s.textContent=vm.wake&&nm?nm:dn(p.dataset.n)});
   const wk=$('#vwake');if(wk)wk.textContent=vm.wake?'Names on':'Names off';
   const pm=pendingAsk(getRoom(R.id)),va=$('#vask');
-  if(va){const key=pm?'1':'';if(va.dataset.k!==key){va.dataset.k=key;va.innerHTML=pm?`<button class="btn sm" id="vyes">Allow ${esc(cap(pm.who))} to chat</button><button class="btn sm alt" id="vno">Not now</button>`:'';
+  if(va){const key=pm?'1':'';if(va.dataset.k!==key){va.dataset.k=key;va.innerHTML=pm?`<button class="btn sm" id="vyes">Allow ${esc(dn(pm.who))} to chat</button><button class="btn sm alt" id="vno">Not now</button>`:'';
     if(pm){$('#vyes').onclick=()=>answerAsk(R,pm,true,{speak:true});$('#vno').onclick=()=>answerAsk(R,pm,false,{speak:true})}}}
   $('#vmute').innerHTML=vm.muted?ICON.micoff:ICON.mic;$('#vmute').classList.toggle('off',vm.muted);
 }
@@ -1850,7 +1879,7 @@ function searchView(){
         else if(key.startsWith('cr:')&&key!=='cr:list'&&(flt==='all'||flt==='app')){const p=JSON.parse(localStorage[key]);const txt=[p.title].concat((p.msgs||[]).map(m=>m.t||'')).join('\n');if(txt.toLowerCase().includes(q))add({t:'app',n:p.title,id:p.id,c:txt})}
       }catch{}}
     const lab={chat:'',call:' · call',room:' (room)',app:' · app'};
-    $('#res').innerHTML=(out.length?`<div class="mu" style="font-size:13px;margin:0 0 8px">${out.length>=400?'400+':out.length} match${out.length===1?'':'es'}${out.length>60?', showing the first 60':''}</div>`:'')+(out.slice(0,60).map((o,k)=>`<button class="card prov" data-k="${k}"><div class="m"><b>${esc((o.t==='room'||o.t==='app')?o.n:cap(o.n))}${lab[o.t]}</b><small style="white-space:normal">${snip(o.c,q)}</small></div></button>`).join('')||'<div class="mu">No matches.</div>');
+    $('#res').innerHTML=(out.length?`<div class="mu" style="font-size:13px;margin:0 0 8px">${out.length>=400?'400+':out.length} match${out.length===1?'':'es'}${out.length>60?', showing the first 60':''}</div>`:'')+(out.slice(0,60).map((o,k)=>`<button class="card prov" data-k="${k}"><div class="m"><b>${esc((o.t==='room'||o.t==='app')?o.n:dn(o.n))}${lab[o.t]}</b><small style="white-space:normal">${snip(o.c,q)}</small></div></button>`).join('')||'<div class="mu">No matches.</div>');
     document.querySelectorAll('#res .prov').forEach(b=>b.onclick=()=>{const o=out[+b.dataset.k];
       if(o.t==='room')location.hash='#/room/'+o.id;else if(o.t==='app')location.hash='#/creator/'+encodeURIComponent(o.id);
       else{localStorage.jumpTo=JSON.stringify({n:o.n,i:o.i});location.hash='#/chat/'+encodeURIComponent(o.n)}});
@@ -1862,14 +1891,14 @@ let cmpBusy=false;
 async function compareView(){
   try{if(!providers.length)providers=await api('/api/providers')}catch{}
   const sel=new Set(providers.map(p=>p.name));
-  $('#app').innerHTML=`<div class="top"><button class="ib" id="bk" aria-label="Back">${ICON.back}</button><h1>Compare AIs</h1></div><div class="scroll"><p class="mu" style="margin:0 0 10px">Ask one question and read every AI's answer, one after another.</p><div class="chips" id="cc">${providers.map(p=>`<button class="chip on" data-n="${esc(p.name)}">${esc(cap(p.name))}</button>`).join('')}</div><textarea id="cq" class="in" style="min-height:110px" placeholder="Your question…"></textarea><button class="btn" id="cg" style="margin-top:12px">Ask them all</button><div id="cres" style="margin-top:16px"></div></div>`;
+  $('#app').innerHTML=`<div class="top"><button class="ib" id="bk" aria-label="Back">${ICON.back}</button><h1>Compare AIs</h1></div><div class="scroll"><p class="mu" style="margin:0 0 10px">Ask one question and read every AI's answer, one after another.</p><div class="chips" id="cc">${providers.map(p=>`<button class="chip on" data-n="${esc(p.name)}">${esc(dn(p.name))}</button>`).join('')}</div><textarea id="cq" class="in" style="min-height:110px" placeholder="Your question…"></textarea><button class="btn" id="cg" style="margin-top:12px">Ask them all</button><div id="cres" style="margin-top:16px"></div></div>`;
   $('#bk').onclick=()=>location.hash='#/';
   document.querySelectorAll('#cc .chip').forEach(c=>c.onclick=()=>{const n=c.dataset.n;if(sel.has(n)){sel.delete(n);c.classList.remove('on')}else{sel.add(n);c.classList.add('on')}});
   $('#cg').onclick=async()=>{
     if(cmpBusy)return;const q=$('#cq').value.trim(),names=providers.map(p=>p.name).filter(n=>sel.has(n));
     if(!q||!names.length){toast('Type a question and pick at least one AI');return}
     cmpBusy=true;$('#cg').disabled=true;
-    $('#cres').innerHTML=names.map((n,i)=>`<div class="card" style="margin-bottom:10px"><b style="color:var(--a2)">${esc(cap(n))}</b><div class="cb mu" id="cb${i}" style="margin-top:6px;white-space:pre-wrap">Waiting…</div></div>`).join('');
+    $('#cres').innerHTML=names.map((n,i)=>`<div class="card" style="margin-bottom:10px"><b style="color:var(--a2)">${esc(dn(n))}</b><div class="cb mu" id="cb${i}" style="margin-top:6px;white-space:pre-wrap">Waiting…</div></div>`).join('');
     for(let i=0;i<names.length;i++){
       const el=document.getElementById('cb'+i);if(!el)break;el.textContent='Thinking…';
       try{

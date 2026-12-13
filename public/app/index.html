@@ -306,7 +306,7 @@ async function api(path,method,body){
   if(!r.ok)throw new Error((j.error&&(j.error.message||j.error))||'Something went wrong ('+r.status+')');
   return j;
 }
-function setSession(j){tok=localStorage.tk=j.token;email=localStorage.em=j.email;if(j.picture)localStorage.pic=j.picture;location.hash='#/'}
+function setSession(j){tok=localStorage.tk=j.token;email=localStorage.em=j.email;if(j.picture)localStorage.pic=j.picture;location.hash='#/';syncAfterLogin()}
 function logout(silent){['tk','em','pic'].forEach(k=>localStorage.removeItem(k));tok='';email='';if(!silent)toast('Signed out');location.hash='#/';route()}
 
 /* ---------- routing ---------- */
@@ -426,7 +426,7 @@ function addSheet(){
 /* ---------- chat ---------- */
 let cur=null;
 const load=n=>{try{return JSON.parse(localStorage['m:'+n]||'[]')}catch{return[]}};
-const store=(n,m)=>{try{localStorage['m:'+n]=JSON.stringify(m.filter(x=>!x.pending).slice(-200))}catch{}};
+const store=(n,m)=>{try{localStorage['m:'+n]=JSON.stringify(m.filter(x=>!x.pending).slice(-200));syncSoon()}catch{}};
 const ACT_KEYS='action|name|query|url|text|body|to|subject|label|page|number|direction|app';
 function repairActionJson(j){ // {"query":""Anna" "In the Dark" lyrics""} -> quotes inside a value get escaped
   return j.replace(new RegExp('"('+ACT_KEYS+')"\\s*:\\s*"([\\s\\S]*?)"(?=\\s*(?:,\\s*"[a-z_]+"\\s*:|\\}\\s*$))','g'),(m,k,v)=>'"'+k+'":"'+v.replace(/\\"/g,'"').replace(/"/g,'\\"')+'"');
@@ -1042,8 +1042,40 @@ async function voicesSheet(){
   v.querySelectorAll('select[data-hv]').forEach(e=>e.onchange=()=>{localStorage['hv:'+e.dataset.hv]=e.value});
   v.querySelectorAll('[data-test]').forEach(b=>b.onclick=()=>{const n=b.dataset.test;Voice.stopSpeak();Voice.speak('Hi, I am '+cap(n)+'. This is how I sound.',{p:1,r:1,idx:+b.dataset.i,n})});
   v.querySelectorAll('.chips[data-n] [data-i]').forEach(b=>b.onclick=()=>{const n=b.parentNode.dataset.n;localStorage['vi:'+n]=b.dataset.i;b.parentNode.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on',x===b));Voice.stopSpeak();Voice.speak('Hi, I am '+cap(n)+'.',{p:1,r:1,idx:+b.dataset.i,n})})}
+/* ---- account sync: your chats live on your relay account, so any phone you log in on gets them back ---- */
+const BK_SKIP=['tk','em','pic','np','prefill','autosend','use','lastbk','lbh'];
+const hashStr=t=>{let h=0;for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;return h+':'+t.length};
+function collectBackup(){
+  const o={};for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(BK_SKIP.includes(k))continue;o[k]=localStorage.getItem(k)}
+  let txt=JSON.stringify({relayBackup:1,at:Date.now(),data:o});
+  if(txt.length>4.5*1024*1024){ // too big for the account: keep the newest 60 messages of every chat
+    Object.keys(o).forEach(k=>{if(/^m:/.test(k)){try{const a=JSON.parse(o[k]);if(Array.isArray(a)&&a.length>60)o[k]=JSON.stringify(a.slice(-60))}catch{}}else if(/^room:/.test(k)){try{const r=JSON.parse(o[k]);if(r.msgs&&r.msgs.length>60){r.msgs=r.msgs.slice(-60);o[k]=JSON.stringify(r)}}catch{}}});
+    txt=JSON.stringify({relayBackup:1,at:Date.now(),data:o})}
+  return txt}
+function applyBackup(txt){let o;try{o=JSON.parse(txt)}catch{return false}if(!o||!o.relayBackup||!o.data)return false;Object.keys(o.data).forEach(k=>{if(!['tk','em'].includes(k))localStorage.setItem(k,o.data[k])});return true}
+/* merge instead of replace: the longer copy of a conversation wins, everything else only fills gaps, so nothing on this phone is overwritten */
+function mergeBackup(txt){
+  let o;try{o=JSON.parse(txt)}catch{return 0}if(!o||!o.relayBackup||!o.data)return 0;let convos=0;
+  Object.keys(o.data).forEach(k=>{
+    if(['tk','em','pic'].includes(k))return;
+    const mine=localStorage.getItem(k),theirs=o.data[k],isChat=/^(m:|room:)/.test(k);
+    if(mine===null){localStorage.setItem(k,theirs);if(isChat)convos++;return}
+    if(mine===theirs||!isChat)return;
+    try{const a=JSON.parse(mine),b=JSON.parse(theirs),la=Array.isArray(a)?a.length:(a.msgs||[]).length,lb=Array.isArray(b)?b.length:(b.msgs||[]).length;if(lb>la){localStorage.setItem(k,theirs);convos++}}catch{}
+  });return convos}
+function hasLocalChats(){for(let i=0;i<localStorage.length;i++){if(/^(m:|room:)/.test(localStorage.key(i)))return true}return false}
+async function syncDown(announce){ // bring this account's saved chats onto this phone
+  try{const r=await api('/api/backup');if(!r.at||!r.data)return 0;const n=mergeBackup(r.data);if(n&&announce)toast('Restored '+n+' chat'+(n>1?'s':'')+' from your account');return n}catch{return 0}}
+async function cloudSave(){ // pull first and merge, so a phone with fewer chats can never wipe what another phone saved
+  const cur=await api('/api/backup');if(cur&&cur.data)mergeBackup(cur.data);
+  const txt=collectBackup(),h=hashStr(txt.replace(/"at":\d+/,''));if(localStorage.lbh===h){localStorage.lastbk=String(Date.now());return {ok:true,unchanged:true}} // nothing new since the last save
+  const r=await api('/api/backup','PUT',{data:txt});localStorage.lastbk=String(Date.now());localStorage.lbh=h;return r}
+async function autoBackup(){try{if(localStorage.autobk!=='0'&&Date.now()-(+localStorage.lastbk||0)>6*3600*1000)await cloudSave()}catch{}}
+let syncT=0;
+function syncSoon(){if(localStorage.autobk==='0'||!tok)return;clearTimeout(syncT);syncT=setTimeout(()=>{cloudSave().catch(()=>{})},30000)} // 30 s after the last change
+function syncAfterLogin(){syncDown(true).then(n=>{if(n)route()})}
 function backupSheet(){
-  const v=sheet(`<h2>Backup &amp; restore</h2><p class="mu" style="font-size:13px">Saves your chats, rooms, notes, saved prompts and settings as text you can keep. Your sign-in is not included.</p><button class="btn" id="bkb">Back up as text</button><div class="sec" style="margin-top:16px">On my relay</div><div id="cbi" class="mu" style="font-size:13px;margin-bottom:8px">Checking…</div><div style="display:flex;gap:8px"><button class="btn alt" id="cbs">Save now</button><button class="btn alt" id="cbr">Restore</button></div><label class="row plain" style="padding:10px 0"><input type="checkbox" id="cba" ${localStorage.autobk==='1'?'checked':''}> <span>Back up automatically every day</span></label><div class="sec" style="margin-top:16px">Restore</div><textarea id="rtx" class="in" style="min-height:90px" placeholder="Paste a backup here"></textarea><button class="btn alt" id="rsb" style="margin-top:10px">Restore from backup</button>`);
+  const v=sheet(`<h2>Backup &amp; restore</h2><p class="mu" style="font-size:13px">Saves your chats, rooms, notes, saved prompts and settings as text you can keep. Your sign-in is not included.</p><button class="btn" id="bkb">Back up as text</button><div class="sec" style="margin-top:16px">On my relay</div><div id="cbi" class="mu" style="font-size:13px;margin-bottom:8px">Checking…</div><div style="display:flex;gap:8px"><button class="btn alt" id="cbs">Save now</button><button class="btn alt" id="cbr">Restore</button></div><label class="row plain" style="padding:10px 0"><input type="checkbox" id="cba" ${localStorage.autobk!=='0'?'checked':''}> <span>Keep my chats synced to my account automatically</span></label><div class="sec" style="margin-top:16px">Restore</div><textarea id="rtx" class="in" style="min-height:90px" placeholder="Paste a backup here"></textarea><button class="btn alt" id="rsb" style="margin-top:10px">Restore from backup</button>`);
   v.querySelector('#bkb').onclick=()=>exportText('Relay backup',collectBackup());
   const info=async()=>{try{const r=await api('/api/backup');v.querySelector('#cbi').textContent=(r.at?'Last saved '+new Date(r.at).toLocaleString()+' ('+Math.round(r.size/1024)+' KB).':'Nothing saved yet.')+(r.persistent?'':' Warning: your relay does not keep data across restarts yet, so this backup can be lost. Connect Turso storage to make it permanent.')}catch(e){v.querySelector('#cbi').textContent='Could not reach your relay.'}};info();
   v.querySelector('#cbs').onclick=async()=>{try{await cloudSave();toast('Saved to your relay');info()}catch(e){toast(e.message)}};
@@ -1361,7 +1393,7 @@ function detectNick(room,name,t){ // an AI says "I will go by Ash" after the use
 }
 const roomIds=()=>{try{return JSON.parse(localStorage.rooms||'[]')}catch{return[]}};
 function getRoom(id){if(RC[id])return RC[id];try{const r=JSON.parse(localStorage['room:'+id]||'null');if(r)RC[id]=r;return r}catch{return null}}
-function saveRoom(r){try{localStorage['room:'+r.id]=JSON.stringify(Object.assign({},r,{msgs:r.msgs.slice(-300)}))}catch{}}
+function saveRoom(r){try{localStorage['room:'+r.id]=JSON.stringify(Object.assign({},r,{msgs:r.msgs.slice(-300)}));syncSoon()}catch{}}
 const rtOf=id=>RTS[id]||(RTS[id]={id,run:0,active:0,lock:Promise.resolve(),typing:null,speaking:null,vm:null});
 const colorOf=(room,n)=>COLORS[Math.max(0,room.members.indexOf(n))%COLORS.length];
 const voiceOf=(room,n)=>{const i=Math.max(0,room.members.indexOf(n)),v=Object.assign({idx:i,n:n},VPRESETS[i%VPRESETS.length]);if(localStorage['vi:'+n]!==undefined)v.idx=+localStorage['vi:'+n];return v};
@@ -1944,7 +1976,7 @@ async function checkUpdate(){
   if(q.has('handoff')&&!A){return handoffView()}
   if(q.get('code')){
     try{const j=await (await fetch('/api/handoff/redeem',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:q.get('code')})})).json();
-      if(j.token){tok=localStorage.tk=j.token;email=localStorage.em=j.email||'';if(j.picture)localStorage.pic=j.picture}else toast(j.error||'Sign-in failed')}catch{toast('Sign-in failed')}
+      if(j.token){tok=localStorage.tk=j.token;email=localStorage.em=j.email||'';if(j.picture)localStorage.pic=j.picture;syncAfterLogin()}else toast(j.error||'Sign-in failed')}catch{toast('Sign-in failed')}
     history.replaceState(null,'','/app/#/');
   }
   route();
@@ -1955,7 +1987,7 @@ setTimeout(()=>window.__go&&window.__go(),500);
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('#st');if(b&&tok&&location.hash!=='#/settings'){location.hash='#/settings'}});
 window.addEventListener('unhandledrejection',e=>{try{toast(String(e.reason&&e.reason.message||e.reason||'Error').slice(0,120))}catch{}});
 setInterval(()=>{document.querySelectorAll('.wait').forEach(e=>{const t=+e.dataset.t0;if(!t)return;const n=Math.round((Date.now()-t)/1000);e.textContent=n>=8?'still working… '+n+'s':''})},1000);
-setTimeout(()=>{try{if(tok){rescheduleTasks();autoBackup();pushWakeBg();checkSignedOut();pushQuick()}}catch{}},1500);
+setTimeout(()=>{try{if(tok){rescheduleTasks();if(!hasLocalChats())syncAfterLogin();autoBackup();pushWakeBg();checkSignedOut();pushQuick()}}catch{}},1500);
 window.__go0=window.__go;window.__go=()=>{try{const cl=A&&A.takeCall&&A.takeCall();if(cl&&tok){const o=JSON.parse(cl);if(o.ai){localStorage.autocall=JSON.stringify({ai:o.ai,say:o.say||'',type:o.type||'audio'});const h='#/chat/'+encodeURIComponent(o.ai);if(location.hash===h)route();else location.hash=h;return}}}catch{}try{const tk=A&&A.takeTask&&A.takeTask();if(tk&&tok){const i=tk.indexOf('\n');localStorage.prefill=tk.slice(i+1);localStorage.autosend='1';const h='#/chat/'+encodeURIComponent(tk.slice(0,i));if(location.hash===h)route();else location.hash=h;return}}catch{}window.__go0&&window.__go0()};
 setTimeout(()=>{const e=document.getElementById('hi');if(e)e.remove()},1500);
 </script>

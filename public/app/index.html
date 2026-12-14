@@ -320,6 +320,7 @@ function route0(){
   if(h.startsWith('chat/'))return chatView(decodeURIComponent(h.slice(5)));
   if(h.startsWith('room/'))return roomView(h.slice(5));
   if(h==='search')return searchView();
+  if(h==='sandbox')return sandboxView();
   if(h==='compare')return compareView();
   if(h==='settings')return settingsView();
   if(h==='rules')return rulesView();
@@ -449,6 +450,7 @@ function extract(t){
   }
   out+=t.slice(i);
   out=out.replace(/[ \t]*ACTION:[ \t]*(?=\n|$)/g,'').replace(/[ \t]*ACTION:[ \t]*\{[^\n]*/g,''); // an action line nobody can read is hidden, never shown raw
+  const fb=lastFence(t);if(fb)acts.forEach(a=>{if(a&&/^sandbox_(run|write)$/.test(a.action)&&!a.code){a.code=fb.code;if(!a.lang&&fb.lang)a.lang=fb.lang}});
   return {text:out.trim(),acts:acts.slice(0,3)};
 }
 function md(t){
@@ -458,7 +460,7 @@ function md(t){
     if(!(i%2))return s.replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>');
     const m=s.match(/^([a-z0-9+#-]*)\n/i),lang=m?m[1].toLowerCase():'',code=m?s.slice(m[0].length):s,n=code.replace(/\n+$/,'').split('\n').length;
     const runnable=/^(html?|svg|js|javascript)$/.test(lang)||(!lang&&/^\s*(&lt;!doctype html|&lt;html)/i.test(code));
-    return `<div class="cb"><div class="cbh"><span>${lang||'code'} \u00b7 ${n} line${n>1?'s':''}</span><button data-cb="copy">Copy</button>${runnable?'<button data-cb="run" class="cbp">Preview</button>':''}<button data-cb="save">Save</button></div><pre><code>${code.replace(/\n+$/,'')}</code></pre>${n>8?`<div class="cbm" data-cb="more">Show all ${n} lines</div>`:''}</div>`}).join('');
+    return `<div class="cb"><div class="cbh"><span>${lang||'code'} \u00b7 ${n} line${n>1?'s':''}</span><button data-cb="copy">Copy</button>${runnable?'<button data-cb="run" class="cbp">Preview</button>':''}<button data-cb="save">Save</button>${/^(py|python|js|javascript|html?)$/.test(lang)||runnable?'<button data-cb="sb">Sandbox</button>':''}</div><pre><code>${code.replace(/\n+$/,'')}</code></pre>${n>8?`<div class="cbm" data-cb="more">Show all ${n} lines</div>`:''}</div>`}).join('');
 }
 /* code blocks in chat: Copy, Preview (HTML / SVG / JavaScript run in a sandbox) and Save */
 function codeDoc(code,lang){
@@ -483,13 +485,14 @@ document.addEventListener('click',e=>{
   else if(kind==='more'){box.classList.toggle('open');b.textContent=box.classList.contains('open')?'Show less':'Show all '+(head.match(/(\d+) line/)||[0,''])[1]+' lines'}
   else if(kind==='run')runCode(code,lang);
   else if(kind==='save')saveCode(code,lang);
+  else if(kind==='sb'){const l=SB_NORM(lang)||SB_GUESS(code);SB.lang=l;SB.code[l]=code;SB.by='';sbSave();location.hash='#/sandbox'}
 });
 Object.assign(ICON,{cam:'<svg viewBox="0 0 24 24"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',clip:'<svg viewBox="0 0 24 24"><path d="M21 12.5l-8.5 8.5a5 5 0 01-7-7L14 5.5a3.5 3.5 0 015 5l-8.6 8.6a2 2 0 01-2.8-2.8l7.8-7.8"/></svg>'});
 const SCREEN=new Set(['read_screen','tap','type','scroll','back','home']);
 const ctlLive=()=>{try{return !!(A&&A.ctlOn&&A.ctlOn()&&A.a11yConnected&&A.a11yConnected())}catch{return false}};
 const SCREEN_RULES='Screen control is ON, so you can also use the phone screen. Extra actions: read_screen{} reads the text currently on screen (the user presses Run and the text is sent back to you), tap{text} taps a button or item by its visible text, type{text} types into the focused or first text box, scroll{direction: up or down}, back{}, home{}. Work one step at a time and use read_screen after each tap to see what changed. Never type passwords. Before anything that sends, pays, deletes or posts, say exactly what you are about to do and wait for the user to confirm.';
 const actionsOf=t=>extract(t).acts;
-const label=a=>({open_app:'Open '+(a.name||'app'),open_url:'Open '+(a.url||'link'),dial:'Call '+(a.name||a.number||''),sms:'Text '+(a.name||a.number||''),whatsapp:'WhatsApp '+(a.name||a.number||''),email:'Email '+(a.to||''),search:'Search “'+(a.query||'')+'”',map:'Map “'+(a.query||'')+'”',alarm:'Alarm '+String(a.hour||0).padStart(2,'0')+':'+String(a.minute||0).padStart(2,'0'),timer:'Timer '+(a.seconds||0)+'s',settings:'Open '+(a.page||'')+' settings',share:'Share text',read_screen:'Read the screen',tap:'Tap “'+(a.text||'')+'”',type:'Type “'+String(a.text||'').slice(0,30)+'”',scroll:'Scroll '+(a.direction||'down'),back:'Go back',home:'Go home'}[a.action]||a.action);
+const label=a=>({open_app:'Open '+(a.name||'app'),open_url:'Open '+(a.url||'link'),dial:'Call '+(a.name||a.number||''),sms:'Text '+(a.name||a.number||''),whatsapp:'WhatsApp '+(a.name||a.number||''),sandbox_run:'Run in the sandbox',sandbox_write:'Write to the sandbox',sandbox_read:'Read the sandbox',sandbox_request:'Fake API request',sandbox_server:'Fake server settings',email:'Email '+(a.to||''),search:'Search “'+(a.query||'')+'”',map:'Map “'+(a.query||'')+'”',alarm:'Alarm '+String(a.hour||0).padStart(2,'0')+':'+String(a.minute||0).padStart(2,'0'),timer:'Timer '+(a.seconds||0)+'s',settings:'Open '+(a.page||'')+' settings',share:'Share text',read_screen:'Read the screen',tap:'Tap “'+(a.text||'')+'”',type:'Type “'+String(a.text||'').slice(0,30)+'”',scroll:'Scroll '+(a.direction||'down'),back:'Go back',home:'Go home'}[a.action]||a.action);
 let searchHook=null; // set by the open chat or room: {ok(), run(text)} so a search answer comes back into THAT conversation
 async function doSearch(q,h){
   let msg;
@@ -526,9 +529,9 @@ async function chatView(pn){
     if(m.role==='assistant'&&!m.pending&&!m.err&&m.content)h+=`<div class="mact"><button data-cp="${i}">Copy</button>${i===msgs.length-1?'<button data-rt="1">Retry</button>':''}</div>`;
     if(m.role==='assistant'&&m.err&&!busy&&i===msgs.length-1)h+=`<div class="mact"><button data-rt="1">Try again</button></div>`;
     if(m.err&&authLike(m.content))h+=`<div class="act"><span>${esc(cap(pn))} may need signing in again</span><button class="btn sm" data-go="1">Sign in</button></div>`;
-    if(m.role==='assistant'&&!m.pending&&!m.err&&phoneOn()){
-      actionsOf(m.content).forEach((a,k)=>{const d=(m.done||{})[k];
-        h+=`<div class="act ${d?'done':''}"><span>${esc(d?label(a)+' — '+String(d).slice(0,80):label(a))}</span>${d?'':`<button class="btn sm" data-i="${i}" data-k="${k}">Run</button>`}</div>`});
+    if(m.role==='assistant'&&!m.pending&&!m.err&&(phoneOn()||sbOn())){
+      actionsOf(m.content).forEach((a,k)=>{if(!phoneOn()&&!isSb(a))return;const d=(m.done||{})[k];
+        h+=`<div class="act ${d?'done':''}"><span>${esc(d?label(a)+' — '+String(d).slice(0,80):label(a))}</span>${d||isSb(a)?'':`<button class="btn sm" data-i="${i}" data-k="${k}">Run</button>`}</div>`});
     }
     return h;
   }
@@ -564,6 +567,7 @@ async function chatView(pn){
   $('#fi').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''};
   if($('#cam')){$('#cam').onclick=()=>$('#fc').click();$('#fc').onchange=async e=>{await addFiles([...e.target.files]);e.target.value=''}}
   async function send(){
+    if(!window.__sbAuto)sbRounds=0;window.__sbAuto=false; // a message from you gives the AIs a fresh set of sandbox tries
     let text=ta.value.trim();if(!text&&att.length)text='Please look at the attached file'+(att.length>1?'s':'')+'.';if(!text||busy)return;
     const sendFiles=att;att=[];drawFiles();
     ta.value='';localStorage.removeItem('dr:'+pn);ta.style.height='auto';busy=true;$('#sd').disabled=true;Voice.stopSpeak();askNotif();
@@ -600,10 +604,11 @@ async function chatView(pn){
     if(sv&&sv.on&&!me.err&&me.content)sv.say=extract(me.content).text;
     else if(spOn()&&!me.err&&me.content)Voice.speak(extract(me.content).text,{p:1,r:1,idx:soloIdx(me.via||pn),n:me.via||pn});
     if(cur===pn){const sd=$('#sd');if(sd)sd.disabled=false;draw();
-      if(phoneOn()&&!askFirst()&&!me.err){const as=actionsOf(me.content);me.done={};as.forEach((a,k)=>{if(!SCREEN.has(a.action))me.done[k]=runAction(a)});store(pn,msgs);draw()}}
+      if(phoneOn()&&!askFirst()&&!me.err){const as=actionsOf(me.content);me.done={};as.forEach((a,k)=>{if(!SCREEN.has(a.action)&&!isSb(a))me.done[k]=runAction(a)});store(pn,msgs);draw()}
+      if(sbOn()&&!me.err){const as=actionsOf(me.content);as.forEach((a,k)=>{if(isSb(a)){me.done=me.done||{};me.done[k]='Running...';sbDo(a,{who:pn,hook:searchHook}).then(r=>{me.done[k]=r.note;store(pn,msgs);if(cur===pn)draw()})}});if(as.some(isSb))draw()}}
   }
   $('#sd').onclick=send;
-  searchHook={ok:()=>cur===pn&&!!$('#ta'),run:t=>{const go=()=>{if(cur!==pn)return;if(busy){setTimeout(go,600);return}ta.value=t;send()};go()}};
+  searchHook={ok:()=>cur===pn&&!!$('#ta'),run:t=>{const go=()=>{if(cur!==pn)return;if(busy){setTimeout(go,600);return}ta.value=t;window.__sbAuto=true;send()};go()}};
   function svDraw(){const d=$('#vo');if(!d||!sv)return;
     const st=sv.speaking?'speaking':busy?'thinking':sv.muted?'muted':sv.idle?'idle':sv.armed?'listening':(sv.wake&&Date.now()>=(sv.follow||0))?'wait':sv.listening?'listening':'idle';
     d.className='vo st-'+st;
@@ -734,7 +739,7 @@ function sysPrompt(pn){
   if(own)s.push('Extra rules for this assistant:\n'+own);
   const mt=memoryText();if(mt)s.push(mt);
   if(phoneOn()){s.push(PHONE_RULES);if(ctlLive())s.push(SCREEN_RULES);else s.push('Screen control is OFF, so you cannot tap or type inside other apps. If the user wants that, tell them to turn on Screen control in the app Settings, and meanwhile do the closest thing you can (for WhatsApp use the whatsapp action).')}
-  s.push(HONESTY);
+  s.push(HONESTY);if(sbOn())s.push(SANDBOX_RULES);
   return s.join('\n\n');
 }
 
@@ -759,6 +764,7 @@ function settingsView(){
    <button class="row" id="vcb"><div class="m"><b>Voices</b><small>Phone or human voice, speed, and a voice for each AI</small></div>›</button>
    <button class="row" id="bub"><div class="m"><b>Backup &amp; restore</b><small>Keep your chats, notes and settings safe</small></div>›</button>
    <button class="row" id="rpb"><div class="m"><b>Report a problem</b><small>Shares a short report you can send me</small></div>›</button><div class="mu" style="text-align:center;font-size:12px;margin:14px 0 4px">App version ${esc(BUILD)}</div>
+   <button class="row" id="sbb"><div class="m"><b>Sandbox</b><small>Write and run Python, JavaScript or HTML, test a fake provider API. The AIs can use it too</small></div>›</button>
    <button class="row" id="dschb"><div class="m"><b>DeepSeek chats</b><small>See and delete the chats on your DeepSeek account</small></div>›</button>
    <button class="row" id="usgb"><div class="m"><b>AI status</b><small>Which AIs are working, slow or signed out, and a backup AI for each</small></div>›</button>
    ${A?`<button class="row" id="pcb"><div class="m"><b>Let the AI control my phone</b><small>Open apps, set alarms, call, text, search</small></div>${sw('pc',phoneOn())}</button>
@@ -776,7 +782,7 @@ function settingsView(){
    <button class="row" id="rl"><div class="m"><b>Reload latest version</b><small>The app updates itself from your relay</small></div>›</button>
    <button class="row" id="lo"><div class="m"><b style="color:var(--bad)">Sign out</b></div></button>
   </div></div>`;
-  $('#bk').onclick=()=>location.hash='#/';$('#rr').onclick=()=>location.hash='#/rules';$('#memb').onclick=()=>location.hash='#/memory';$('#usgb').onclick=usageSheet;$('#dschb').onclick=dsChatsSheet;$('#tkb').onclick=()=>location.hash='#/tasks';$('#clb').onclick=()=>location.hash='#/calls';$('#wkb').onclick=()=>wakeSheet(()=>settingsView());$('#vcb').onclick=voicesSheet;$('#bub').onclick=backupSheet;$('#rpb').onclick=reportProblem;
+  $('#bk').onclick=()=>location.hash='#/';$('#rr').onclick=()=>location.hash='#/rules';$('#memb').onclick=()=>location.hash='#/memory';$('#usgb').onclick=usageSheet;$('#dschb').onclick=dsChatsSheet;$('#sbb').onclick=()=>location.hash='#/sandbox';$('#tkb').onclick=()=>location.hash='#/tasks';$('#clb').onclick=()=>location.hash='#/calls';$('#wkb').onclick=()=>wakeSheet(()=>settingsView());$('#vcb').onclick=voicesSheet;$('#bub').onclick=backupSheet;$('#rpb').onclick=reportProblem;
   const tg=(btn,id,key,def)=>{const b=$(btn);if(!b)return;b.onclick=()=>{const on=localStorage[key]===undefined?def:localStorage[key]!=='0';localStorage[key]=on?'0':'1';$(id).classList.toggle('on',!on)}};
   document.querySelectorAll('#thm .chip').forEach(c=>c.onclick=()=>{localStorage.theme=c.dataset.t;applyTheme();settingsView()});
   document.querySelectorAll('#acc .chip').forEach(c=>c.onclick=()=>{localStorage.accent2=c.dataset.a;applyTheme();settingsView()});
@@ -1074,6 +1080,198 @@ async function autoBackup(){try{if(localStorage.autobk!=='0'&&Date.now()-(+local
 let syncT=0;
 function syncSoon(){if(localStorage.autobk==='0'||!tok)return;clearTimeout(syncT);syncT=setTimeout(()=>{cloudSave().catch(()=>{})},30000)} // 30 s after the last change
 function syncAfterLogin(){syncDown(true).then(n=>{if(n)route()})}
+/* ---- Sandbox: run Python / JavaScript / HTML on the phone, a pretend provider API, and the actions that let the AIs use both ---- */
+const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
+const sbOn=()=>localStorage.sbai!=='0';
+const SB_DEF={lang:'py',code:{py:'print("Hello from the sandbox")\nfor i in range(3):\n    print("line", i)',js:'console.log("Hello from the sandbox")',html:'<h1>Hello</h1>\n<p>Edit me, then tap Run.</p>'},last:null,by:''};
+const SB=(()=>{try{const o=JSON.parse(localStorage.sb||'null');return o&&o.code?Object.assign(JSON.parse(JSON.stringify(SB_DEF)),o,{code:Object.assign({},SB_DEF.code,o.code)}):JSON.parse(JSON.stringify(SB_DEF))}catch{return JSON.parse(JSON.stringify(SB_DEF))}})();
+const sbSave=()=>{try{localStorage.sb=JSON.stringify({lang:SB.lang,code:SB.code,last:SB.last,by:SB.by})}catch{}};
+const SB_NORM=l=>{l=String(l||'').toLowerCase();return /^(py|python|python3)$/.test(l)?'py':/^(js|javascript|node|nodejs)$/.test(l)?'js':/^(html|htm|svg)$/.test(l)?'html':''};
+const SB_GUESS=c=>/^\s*(<!doctype|<html|<body|<div|<h1|<p[ >]|<button|<svg)/i.test(c)?'html':/(^|\n)\s*(def |import |from \S+ import |print\()/.test(c)&&!/(console\.log|const |let |=>)/.test(c)?'py':'js';
+const SB_NAME={py:'Python',js:'JavaScript',html:'HTML'};
+const isSb=a=>!!a&&/^sandbox_/.test(a.action||'');
+let sbRounds=0;const SB_MAX=5; // how many run-and-fix rounds an AI gets in a row before it has to wait for you
+const SANDBOX_RULES='SANDBOX: the app has a sandbox where code runs on the phone. To use it, write the code in ONE fenced code block with its language (python, javascript or html) and then, on its own line, ACTION: {"action":"sandbox_run"}. The app saves that block as the current sandbox code, runs it and sends you the output in the next message. If it failed, fix the code and run it again; if it works, say so in one line and mention what it printed. Other actions: sandbox_read{} (see the current code and the last output), sandbox_write{} (save the code block without running it), sandbox_request{method,path,key,body} (call the fake provider API), sandbox_server{keys,rate,fail,delay,timeout,price} (change the fake server). Code in the sandbox can call a fake provider at https://fake-api.local, for example POST /v1/chat/completions with the header Authorization: Bearer sk-test-123; it is the only address the sandbox can reach. Python supports top-level await and pyodide.http.pyfetch. Never put secrets in sandbox code.';
+
+/* the pretend provider: lives in the app, the sandbox page asks it through postMessage */
+const FS_DEF={keys:['sk-test-123'],rate:5,fail:10,delay:400,timeout:false,price:0.002};
+const FS={cfg:(()=>{try{const c=Object.assign({},FS_DEF,JSON.parse(localStorage.sbfs||'{}'));if(!Array.isArray(c.keys))c.keys=String(c.keys||'').split(',').map(s=>s.trim()).filter(Boolean);return c}catch{return Object.assign({},FS_DEF)}})(),stats:{req:0,ok:0,blocked:0,failed:0,tokens:0,cost:0},hits:{}};
+const fsSave=()=>{try{localStorage.sbfs=JSON.stringify(FS.cfg)}catch{}};
+FS.handle=async(method,url,headers,body)=>{
+  method=String(method||'GET').toUpperCase();
+  const H={};Object.keys(headers||{}).forEach(k=>{H[k.toLowerCase()]=headers[k]});
+  let path;try{path=new URL(url,'https://fake-api.local').pathname}catch{path=String(url)}
+  const res=(status,obj,extra)=>({status,headers:Object.assign({'content-type':'application/json'},extra||{}),body:JSON.stringify(obj)});
+  FS.stats.req++;
+  const key=String(H.authorization||'').replace(/^Bearer\s+/i,'').trim();
+  if(!key||!FS.cfg.keys.includes(key)){FS.stats.failed++;return res(401,{error:{message:key?'Invalid API key':'Missing API key. Send the header Authorization: Bearer <key>',type:'invalid_request_error'}})}
+  const now=Date.now(),w=(FS.hits[key]=(FS.hits[key]||[]).filter(t=>now-t<60000));
+  if(FS.cfg.rate>0&&w.length>=FS.cfg.rate){FS.stats.blocked++;const wait=Math.max(1,Math.ceil((60000-(now-w[0]))/1000));return res(429,{error:{message:'Rate limit reached. Try again in '+wait+' seconds.',type:'rate_limit_error'}},{'retry-after':String(wait)})}
+  w.push(now);
+  await sleepMs(Math.max(0,+FS.cfg.delay||0));
+  if(FS.cfg.timeout){await sleepMs(8000);FS.stats.failed++;return res(504,{error:{message:'Gateway timeout (simulated)',type:'timeout'}})}
+  if(Math.random()*100<(+FS.cfg.fail||0)){FS.stats.failed++;return res(500,{error:{message:'Internal server error (simulated)',type:'server_error'}})}
+  if(method==='GET'&&path==='/v1/models'){FS.stats.ok++;return res(200,{object:'list',data:[{id:'fake-1',object:'model'}]})}
+  if(method==='GET'&&path==='/v1/usage'){FS.stats.ok++;return res(200,Object.assign({},FS.stats))}
+  if(method==='POST'&&path==='/v1/chat/completions'){
+    let j;try{j=JSON.parse(body||'{}')}catch{FS.stats.failed++;return res(400,{error:{message:'The body is not valid JSON',type:'invalid_request_error'}})}
+    const ms=Array.isArray(j.messages)?j.messages:[];
+    if(!ms.length){FS.stats.failed++;return res(400,{error:{message:'"messages" must be a non-empty list',type:'invalid_request_error'}})}
+    const last=String((ms.filter(m=>m&&m.role==='user').pop()||{}).content||'').slice(0,80),reply='Hello from the fake provider. You said: '+last;
+    const pt=Math.ceil(ms.map(m=>String(m&&m.content||'')).join(' ').length/4),ct=Math.ceil(reply.length/4);
+    FS.stats.ok++;FS.stats.tokens+=pt+ct;FS.stats.cost+=(pt+ct)/1000*(+FS.cfg.price||0);
+    return res(200,{id:'chatcmpl-'+Math.random().toString(36).slice(2,10),object:'chat.completion',model:j.model||'fake-1',choices:[{index:0,message:{role:'assistant',content:reply},finish_reason:'stop'}],usage:{prompt_tokens:pt,completion_tokens:ct,total_tokens:pt+ct}})}
+  FS.stats.failed++;return res(404,{error:{message:'Not found: '+method+' '+path,type:'invalid_request_error'}})};
+
+/* the page the code runs in: it can only talk to the fake provider (plus the Python download), and it reports what it prints */
+const SB_BOOT=['(function(){var P=parent,n=0,pend={};',
+'window.addEventListener("message",function(e){var d=e.data;if(d&&d.sbres&&pend[d.id]){pend[d.id](d);delete pend[d.id]}});',
+'function send(m){m.sb=1;P.postMessage(m,"*")}',
+'function fmt(a){return Array.prototype.map.call(a,function(x){try{return typeof x==="object"?JSON.stringify(x):String(x)}catch(e){return String(x)}}).join(" ")}',
+'["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){send({t:"log",lv:k,msg:fmt(arguments)});try{o.apply(console,arguments)}catch(e){}}});',
+'window.addEventListener("error",function(e){send({t:"log",lv:"error",msg:e.message+(e.lineno?" (line "+e.lineno+")":"")})});',
+'window.addEventListener("unhandledrejection",function(e){send({t:"log",lv:"error",msg:String(e.reason&&e.reason.message||e.reason)})});',
+'var real=window.fetch.bind(window);',
+'window.fetch=function(u,o){u=String(u&&u.url||u);',
+'if(/^https:\\/\\/cdn\\.jsdelivr\\.net\\/pyodide\\//.test(u))return real(u,o);',
+'if(!/^https?:\\/\\/fake-api\\.local(\\/|$)/.test(u))return Promise.reject(new TypeError("The sandbox can only reach https://fake-api.local"));',
+'o=o||{};var h={};if(o.headers){if(typeof o.headers.forEach==="function"&&!Array.isArray(o.headers)){o.headers.forEach(function(v,k){h[k]=v})}else if(Array.isArray(o.headers)){o.headers.forEach(function(p){h[p[0]]=p[1]})}else{h=o.headers}}',
+'var id=++n;return new Promise(function(res){pend[id]=function(d){res(new Response(d.body,{status:d.status,headers:d.headers}))};send({t:"fetch",id:id,url:u,method:o.method||"GET",headers:h,body:o.body==null?"":String(o.body)})})};',
+'window.__sbDone=function(x){send({t:"done",text:x})};',
+'})();'].join('\n');
+function sbDoc(lang,code){
+  const boot='<scr'+'ipt>'+SB_BOOT+'<\/scr'+'ipt>',J=c=>JSON.stringify(String(c)).replace(/</g,'\\u003c');
+  if(lang==='html'){
+    const tail='<scr'+'ipt>addEventListener("load",function(){setTimeout(function(){__sbDone((document.body&&(document.body.innerText||document.body.textContent)||"").replace(/\\s+/g," ").trim().slice(0,600))},900)})<\/scr'+'ipt>';
+    let c=String(code);
+    if(/<head[^>]*>/i.test(c))c=c.replace(/<head[^>]*>/i,m=>m+boot);else if(/<html[^>]*>/i.test(c))c=c.replace(/<html[^>]*>/i,m=>m+boot);else c=boot+'<meta name="viewport" content="width=device-width,initial-scale=1">'+c;
+    return c+tail}
+  if(lang==='py')return '<!doctype html><meta charset="utf-8">'+boot+'<scr'+'ipt src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"><\/scr'+'ipt><scr'+'ipt>(async function(){try{var py=await loadPyodide();py.setStdout({batched:function(s){console.log(s)}});py.setStderr({batched:function(s){console.log(s)}});await py.runPythonAsync('+J(code)+')}catch(e){console.error(String(e&&e.message||e).split("\\n").slice(-8).join("\\n"))}finally{__sbDone()}})()<\/scr'+'ipt>';
+  return '<!doctype html><meta charset="utf-8">'+boot+'<body><scr'+'ipt>(async function(){try{var AF=Object.getPrototypeOf(async function(){}).constructor;await new AF('+J(code)+')()}catch(e){console.error(String(e&&e.message||e))}finally{__sbDone()}})()<\/scr'+'ipt>'}
+/* run code and give back what happened. mount: an element to show an HTML page in, otherwise it runs out of sight */
+function sbRun(lang,code,mount){
+  return new Promise(resolve=>{
+    const t0=Date.now(),logs=[],errs=[];let finishing=false,done=false,quiet=null,page='';
+    const ifr=document.createElement('iframe');ifr.setAttribute('sandbox','allow-scripts');ifr.title='sandbox';
+    if(mount){ifr.style.cssText='width:100%;height:260px;border:1px solid var(--ln);border-radius:10px;background:#fff';mount.innerHTML='';mount.appendChild(ifr)}
+    else{ifr.style.cssText='position:fixed;left:-9999px;top:0;width:360px;height:640px;border:0';document.body.appendChild(ifr)}
+    const finish=why=>{if(done)return;done=true;clearTimeout(hard);clearTimeout(quiet);window.removeEventListener('message',onMsg);if(!mount)ifr.remove();
+      if(why==='timeout')errs.push('Timed out after '+Math.round((Date.now()-t0)/1000)+' s (it may wait forever, or Python could not download)');
+      resolve({ok:!errs.length,lang,ms:Date.now()-t0,out:logs.join('\n').slice(0,3000),err:errs.join('\n').slice(0,1500),page:page.slice(0,600),at:Date.now()})};
+    const settle=()=>{clearTimeout(quiet);quiet=setTimeout(()=>finish('done'),lang==='html'?300:500)};
+    const onMsg=async e=>{
+      if(e.source!==ifr.contentWindow)return;const d=e.data;if(!d||!d.sb)return;
+      if(d.t==='log'){if(d.lv==='error')errs.push(d.msg);else logs.push((d.lv==='warn'?'warning: ':'')+d.msg);if(finishing)settle()}
+      else if(d.t==='fetch'){let r;try{r=await FS.handle(d.method,d.url,d.headers,d.body)}catch(x){r={status:500,headers:{},body:JSON.stringify({error:{message:String(x.message||x)}})}}
+        try{ifr.contentWindow.postMessage({sbres:1,id:d.id,status:r.status,headers:r.headers,body:r.body},'*')}catch{}if(finishing)settle()}
+      else if(d.t==='done'){finishing=true;if(d.text)page=d.text;settle()}};
+    window.addEventListener('message',onMsg);
+    const hard=setTimeout(()=>finish('timeout'),lang==='py'?120000:15000);
+    ifr.srcdoc=sbDoc(lang,code)})}
+function sbFeed(r){return '[Sandbox result: '+SB_NAME[r.lang]+', '+(r.ok?'it ran without errors':'it FAILED')+', '+(r.ms/1000).toFixed(1)+' s]\n'+(r.out?'Output:\n'+r.out+'\n':'No output.\n')+(r.err?'Errors:\n'+r.err+'\n':'')+(r.page?'Text on the page: '+r.page.slice(0,300)+'\n':'')+(r.ok?'If this is what the user asked for, say it works in one line.':'Fix the code and run it again.')}
+function lastFence(t){const re=/```([a-z0-9+#-]*)[ \t]*\n([\s\S]*?)```/gi;let m,last=null;while((m=re.exec(String(t||''))))last={lang:m[1],code:m[2].replace(/\n$/,'')};return last}
+let sbUI=null; // the open Sandbox screen, so an AI's run shows up there live
+async function sbDo(a,ctx){
+  const kind=a.action,who=ctx&&ctx.who;
+  const give=(note,feed)=>{if(feed&&ctx&&ctx.hook&&ctx.hook.ok()){if(++sbRounds>SB_MAX)return {note:note+' (stopped after '+SB_MAX+' tries in a row. Tell me to continue)'};setTimeout(()=>ctx.hook.run(feed,who),400)}return {note}};
+  try{
+    let lang=SB_NORM(a.lang)||(a.code?SB_GUESS(String(a.code)):SB.lang);
+    if(a.code){SB.lang=lang;SB.code[lang]=String(a.code);SB.by=who?dn(who):'';sbSave();if(sbUI)sbUI.refresh()}
+    if(kind==='sandbox_write')return a.code?{note:'Saved '+String(a.code).split('\n').length+' lines to the sandbox ('+SB_NAME[lang]+')'}:{note:'Nothing to save: put the code in a code block'};
+    if(kind==='sandbox_run'){
+      const code=SB.code[lang]||'';if(!code.trim())return give('No code to run','[Sandbox: there is no code yet. Write it in a code block and ask again.]');
+      if(sbUI)sbUI.running(lang);
+      const r=await sbRun(lang,code,sbUI&&lang==='html'?document.getElementById('sbprev'):null);
+      SB.last=r;SB.lang=lang;sbSave();if(sbUI)sbUI.refresh();
+      return give((r.ok?'Ran OK':'Failed')+' - '+SB_NAME[lang]+' - '+(r.ms/1000).toFixed(1)+' s',sbFeed(r))}
+    if(kind==='sandbox_read'){
+      const c=SB.code[lang]||'',l=SB.last;
+      return give('Sent the sandbox to the AI','[Sandbox now: '+SB_NAME[lang]+(SB.by?', last edited by '+SB.by:'')+']\nCode:\n```'+(lang==='py'?'python':lang==='js'?'javascript':'html')+'\n'+c+'\n```\n'+(l?'Last run ('+SB_NAME[l.lang]+'): '+(l.ok?'OK':'failed')+'\n'+(l.out||l.err||'(no output)').slice(0,800):'It has not been run yet.')+'\nFake server: keys '+FS.cfg.keys.join(', ')+', '+FS.cfg.rate+' requests/min, '+FS.cfg.fail+'% random failures, '+FS.cfg.delay+' ms delay.')}
+    if(kind==='sandbox_request'){
+      const r=await FS.handle(a.method||'GET',a.path||'/v1/models',{authorization:'Bearer '+(a.key||FS.cfg.keys[0]||''),'content-type':'application/json'},typeof a.body==='string'?a.body:a.body?JSON.stringify(a.body):'');
+      if(sbUI)sbUI.refresh();
+      return give('Fake server answered '+r.status,'[The fake server answered '+r.status+' to '+(a.method||'GET')+' '+(a.path||'/v1/models')+']\n'+r.body.slice(0,900)+(r.headers['retry-after']?'\nretry-after: '+r.headers['retry-after']:''))}
+    if(kind==='sandbox_server'){
+      if(a.keys!=null)FS.cfg.keys=(Array.isArray(a.keys)?a.keys:String(a.keys).split(',')).map(s=>String(s).trim()).filter(Boolean);
+      ['rate','fail','delay','price'].forEach(k=>{if(a[k]!=null&&!isNaN(+a[k]))FS.cfg[k]=+a[k]});
+      if(a.timeout!=null)FS.cfg.timeout=a.timeout===true||a.timeout==='true';
+      fsSave();if(sbUI)sbUI.refresh();return {note:'Changed the fake server settings'}}
+    return {note:'Unknown sandbox action'}
+  }catch(e){return {note:'Sandbox error: '+e.message}}}
+
+function sandboxView(){
+  let tab='code';
+  const TPL={
+    py:{'Hello':'print("Hello from the sandbox")\nfor i in range(3):\n    print("line", i)',
+        'Call the fake API':'from pyodide.http import pyfetch\nimport json\n\nr = await pyfetch(\n    "https://fake-api.local/v1/chat/completions",\n    method="POST",\n    headers={"Authorization": "Bearer sk-test-123", "Content-Type": "application/json"},\n    body=json.dumps({"model": "fake-1", "messages": [{"role": "user", "content": "Say hi"}]}),\n)\nprint(r.status)\nprint(await r.json())',
+        'Mini API provider':'import time\n\nKEYS = {"sk-demo-1"}\nLIMIT = 3  # requests per minute\nhits = []\n\ndef handle(key, message):\n    now = time.time()\n    if key not in KEYS:\n        return 401, {"error": "Invalid API key"}\n    hits[:] = [t for t in hits if now - t < 60]\n    if len(hits) >= LIMIT:\n        return 429, {"error": "Rate limit reached"}\n    hits.append(now)\n    return 200, {"reply": "You said: " + message}\n\nfor i in range(5):\n    print(i + 1, handle("sk-demo-1", "hello " + str(i + 1)))\nprint(handle("wrong-key", "hi"))'},
+    js:{'Hello':'console.log("Hello from the sandbox")',
+        'Call the fake API':'const r = await fetch("https://fake-api.local/v1/chat/completions", {\n  method: "POST",\n  headers: { "Authorization": "Bearer sk-test-123", "Content-Type": "application/json" },\n  body: JSON.stringify({ model: "fake-1", messages: [{ role: "user", content: "Say hi" }] })\n});\nconsole.log(r.status, await r.json());',
+        'Mini API provider':'const KEYS = new Set(["sk-demo-1"]);\nconst LIMIT = 3; // requests per minute\nlet hits = [];\n\nfunction handle(key, message) {\n  const now = Date.now();\n  if (!KEYS.has(key)) return [401, { error: "Invalid API key" }];\n  hits = hits.filter(t => now - t < 60000);\n  if (hits.length >= LIMIT) return [429, { error: "Rate limit reached" }];\n  hits.push(now);\n  return [200, { reply: "You said: " + message }];\n}\n\nfor (let i = 1; i <= 5; i++) console.log(i, JSON.stringify(handle("sk-demo-1", "hello " + i)));\nconsole.log(JSON.stringify(handle("wrong-key", "hi")));'},
+    html:{'Hello':'<h1>Hello</h1>\n<p>Edit me, then tap Run.</p>',
+        'Call the fake API':'<h2>Fake provider test</h2>\n<button id="b">Ask the fake provider</button>\n<pre id="o">...</pre>\n<script>\ndocument.getElementById("b").onclick = async () => {\n  const r = await fetch("https://fake-api.local/v1/chat/completions", {\n    method: "POST",\n    headers: { "Authorization": "Bearer sk-test-123", "Content-Type": "application/json" },\n    body: JSON.stringify({ messages: [{ role: "user", content: "Say hi" }] })\n  });\n  document.getElementById("o").textContent = r.status + " " + JSON.stringify(await r.json(), null, 2);\n};\n<\/script>'}
+  };
+  $('#app').innerHTML=`<div class="top"><button class="ib" id="bk" aria-label="Back">${ICON.back}</button><h1>Sandbox</h1></div><div class="scroll"><div class="chips" id="sbt"><button class="chip on" data-t="code">Code</button><button class="chip" data-t="server">Fake server</button><button class="chip" data-t="req">Request</button></div><div id="sbbody" style="margin-top:12px"></div></div>`;
+  $('#bk').onclick=()=>location.hash='#/';
+  const body=$('#sbbody');
+  const showOut=()=>{const o=$('#sbo');if(!o)return;const l=SB.last;
+    o.textContent=l?((l.out||'')+(l.err?(l.out?'\n':'')+'ERROR: '+l.err:'')||'(no output)')+'\n\n'+(l.ok?'Finished':'Failed')+' in '+(l.ms/1000).toFixed(1)+' s'+(l.page?'\nPage text: '+l.page.slice(0,160):''):'Nothing has run yet.';
+    o.style.color=l&&!l.ok?'#f87171':''};
+  const drawCode=()=>{
+    body.innerHTML=`<div class="chips" id="sbl">${['py','js','html'].map(k=>`<button class="chip${SB.lang===k?' on':''}" data-l="${k}">${SB_NAME[k]}</button>`).join('')}</div>
+<textarea id="sbc" class="in" spellcheck="false" wrap="off" style="margin-top:10px;min-height:220px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre;overflow:auto"></textarea>
+<div style="font-size:12px;color:var(--mu);margin:4px 0" id="sbby"></div>
+<div style="display:flex;gap:8px;margin:8px 0"><button class="btn" id="sbr" style="flex:1">Run</button><button class="btn alt" id="sbcp">Copy</button><select class="in" id="sbtp" style="flex:1"><option value="">Templates</option>${Object.keys(TPL[SB.lang]||{}).map(n=>`<option>${esc(n)}</option>`).join('')}</select></div>
+<div id="sbprev"></div>
+<div class="sec" style="margin-top:10px">Output</div><pre id="sbo" style="white-space:pre-wrap;word-break:break-word;background:var(--ink);border:1px solid var(--ln);border-radius:12px;padding:10px 12px;font-size:12px;max-height:240px;overflow:auto"></pre>
+<label class="row plain" style="padding:12px 0"><input type="checkbox" id="sbai" ${sbOn()?'checked':''}> <span>Let the AIs use the sandbox (write code, run it, read the result)</span></label>`;
+    const c=$('#sbc');c.value=SB.code[SB.lang]||'';
+    $('#sbby').textContent=SB.by?'Last written by '+SB.by:'';
+    c.oninput=()=>{SB.code[SB.lang]=c.value;SB.by='';sbSave()};
+    body.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{SB.code[SB.lang]=c.value;SB.lang=b.dataset.l;sbSave();drawCode()});
+    $('#sbtp').onchange=e=>{const n=e.target.value;if(n&&TPL[SB.lang][n]){c.value=TPL[SB.lang][n];SB.code[SB.lang]=c.value;SB.by='';sbSave()}e.target.value=''};
+    $('#sbcp').onclick=()=>copyText(c.value);
+    $('#sbai').onchange=e=>{localStorage.sbai=e.target.checked?'1':'0'};
+    $('#sbr').onclick=async()=>{
+      SB.code[SB.lang]=c.value;sbSave();ui.running(SB.lang);
+      const r=await sbRun(SB.lang,c.value,SB.lang==='html'?$('#sbprev'):null);SB.last=r;sbSave();ui.refresh()};
+    showOut()};
+  const drawServer=()=>{
+    const g=FS.cfg;
+    body.innerHTML=`<div class="mu" style="font-size:13px;margin-bottom:10px">A pretend provider inside the sandbox. Your code calls <b>https://fake-api.local</b> and the sandbox answers like a real provider would (POST /v1/chat/completions, GET /v1/models, GET /v1/usage).</div>
+<label class="fld"><span>Test keys (comma separated)</span><input class="in" id="fk" value="${esc(g.keys.join(', '))}"></label>
+<label class="fld"><span>Rate limit (requests per minute, 0 = none)</span><input class="in" id="fr" type="number" min="0" value="${esc(g.rate)}"></label>
+<label class="fld"><span>Random failures (%)</span><input class="in" id="ff" type="number" min="0" max="100" value="${esc(g.fail)}"></label>
+<label class="fld"><span>Delay (ms)</span><input class="in" id="fd" type="number" min="0" value="${esc(g.delay)}"></label>
+<label class="fld"><span>Price per 1K tokens ($)</span><input class="in" id="fp" type="number" min="0" step="0.001" value="${esc(g.price)}"></label>
+<label class="row plain" style="padding:8px 0"><input type="checkbox" id="ft" ${g.timeout?'checked':''}> <span>Timeout test (answers after 8 s with an error)</span></label>
+<div id="sbm" style="display:flex;gap:8px;margin:10px 0"></div><button class="btn alt" id="fz">Reset the meter</button>`;
+    const sv=()=>{FS.cfg.keys=$('#fk').value.split(',').map(s=>s.trim()).filter(Boolean);FS.cfg.rate=+$('#fr').value||0;FS.cfg.fail=+$('#ff').value||0;FS.cfg.delay=+$('#fd').value||0;FS.cfg.price=+$('#fp').value||0;FS.cfg.timeout=$('#ft').checked;fsSave()};
+    ['fk','fr','ff','fd','fp','ft'].forEach(id=>$('#'+id).onchange=sv);
+    $('#fz').onclick=()=>{FS.stats={req:0,ok:0,blocked:0,failed:0,tokens:0,cost:0};FS.hits={};meter()};
+    meter()};
+  const meter=()=>{const m=$('#sbm');if(!m)return;const s=FS.stats;
+    m.innerHTML=[['Requests',s.req],['Blocked (429)',s.blocked],['Billed','$'+s.cost.toFixed(4)]].map(([a,b])=>`<div style="flex:1;background:var(--s2);border:1px solid var(--ln);border-radius:10px;padding:8px 10px"><div style="font-size:11px;color:var(--mu)">${a}</div><div style="font-size:16px;font-weight:600">${b}</div></div>`).join('')};
+  const drawReq=()=>{
+    body.innerHTML=`<div style="display:flex;gap:6px"><select class="in" id="qm" style="flex:0 0 96px"><option>POST</option><option>GET</option></select><input class="in" id="qp" value="/v1/chat/completions" style="flex:1"></div>
+<label class="fld"><span>API key</span><input class="in" id="qk" value="${esc(FS.cfg.keys[0]||'')}"></label>
+<label class="fld"><span>Body (JSON)</span><textarea class="in" id="qb" spellcheck="false" style="min-height:110px;font:12px/1.5 ui-monospace,Menlo,monospace">{"model":"fake-1","messages":[{"role":"user","content":"Say hi"}]}</textarea></label>
+<button class="btn" id="qs" style="margin:6px 0">Send</button>
+<div id="qr" style="margin-top:8px"></div>`;
+    $('#qm').onchange=()=>{if($('#qm').value==='GET'){$('#qp').value='/v1/models'}else{$('#qp').value='/v1/chat/completions'}};
+    $('#qs').onclick=async()=>{const b=$('#qs');b.disabled=true;$('#qr').innerHTML='<span class="mu">Waiting for the fake server...</span>';
+      const r=await FS.handle($('#qm').value,$('#qp').value,{authorization:'Bearer '+$('#qk').value,'content-type':'application/json'},$('#qb').value);
+      let pretty=r.body;try{pretty=JSON.stringify(JSON.parse(r.body),null,2)}catch{}
+      $('#qr').innerHTML=`<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span class="pill ${r.status<300?'ok':'er'}">${r.status}</span><span class="mu" style="font-size:12px">${r.headers['retry-after']?'retry-after: '+esc(r.headers['retry-after'])+' s':''}</span></div><pre style="white-space:pre-wrap;word-break:break-word;background:var(--ink);border:1px solid var(--ln);border-radius:12px;padding:10px 12px;font-size:12px;max-height:300px;overflow:auto">${esc(pretty)}</pre>`;b.disabled=false}};
+  const draw=()=>{({code:drawCode,server:drawServer,req:drawReq})[tab]()};
+  const ui={
+    refresh(){if(!$('#sbbody')){sbUI=null;return}if(tab==='code'){const c=$('#sbc');if(c&&document.activeElement!==c)c.value=SB.code[SB.lang]||'';const ch=document.querySelectorAll('#sbl [data-l]');ch.forEach(b=>b.classList.toggle('on',b.dataset.l===SB.lang));if($('#sbby'))$('#sbby').textContent=SB.by?'Last written by '+SB.by:'';const r=$('#sbr');if(r){r.disabled=false;r.textContent='Run'}showOut()}else if(tab==='server')meter()},
+    running(l){if(tab!=='code')return;const o=$('#sbo');if(o){o.style.color='';o.textContent=l==='py'?'Running... (the first Python run downloads about 10 MB, then it is cached)':'Running...'}const r=$('#sbr');if(r){r.disabled=true;r.textContent='Running...'}}};
+  sbUI=ui;
+  $('#sbt').querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{if(tab==='code'){const c=$('#sbc');if(c){SB.code[SB.lang]=c.value;sbSave()}}tab=b.dataset.t;$('#sbt').querySelectorAll('[data-t]').forEach(x=>x.classList.toggle('on',x===b));draw()});
+  draw();
+}
+
 function backupSheet(){
   const v=sheet(`<h2>Backup &amp; restore</h2><p class="mu" style="font-size:13px">Saves your chats, rooms, notes, saved prompts and settings as text you can keep. Your sign-in is not included.</p><button class="btn" id="bkb">Back up as text</button><div class="sec" style="margin-top:16px">On my relay</div><div id="cbi" class="mu" style="font-size:13px;margin-bottom:8px">Checking…</div><div style="display:flex;gap:8px"><button class="btn alt" id="cbs">Save now</button><button class="btn alt" id="cbr">Restore</button></div><label class="row plain" style="padding:10px 0"><input type="checkbox" id="cba" ${localStorage.autobk!=='0'?'checked':''}> <span>Keep my chats synced to my account automatically</span></label><div class="sec" style="margin-top:16px">Restore</div><textarea id="rtx" class="in" style="min-height:90px" placeholder="Paste a backup here"></textarea><button class="btn alt" id="rsb" style="margin-top:10px">Restore from backup</button>`);
   v.querySelector('#bkb').onclick=()=>exportText('Relay backup',collectBackup());
@@ -1590,7 +1788,7 @@ function roomSys(room,name){let t=roomSys0(room,name);const mt=memoryText(),role
 function roomSys0(room,name){
   const others=activeNames(room).filter(m=>m!==name).map(dn).join(', ');
   const rules=[(localStorage['rr:all']||'').trim(),(localStorage['rr:'+name]||'').trim(),room.topic].filter(Boolean).join('\n');
-  return 'You are '+dn(name)+', taking part in a live group meeting. Present: the User (a person) and these AIs: '+others+'. Every message you receive is labelled with its speaker, like "[User]: ..." or "[Gemini]: ...". Rules: (1) Reply only as '+dn(name)+', in your own voice. Never write lines for anyone else and never start with a label. (2) Keep it short: one to three sentences, unless the User asks for detail. (3) Talk with the others by name: build on, question or politely disagree with what they said, and do not repeat points already made. (4) Answer the User directly when they speak to you or to everyone. (5) If you have nothing useful to add, reply with exactly PASS. (6) Write naturally and keep sentences easy to say out loud. Emojis are welcome in your text (they are skipped when your words are spoken). Put any code in a fenced code block with the language name, never inside a sentence, and no links. (7) '+(room.free?'The User has turned on free talk: you may keep talking with the other AIs on your own, tagging them with @name, building on what was said and moving the work forward, even while the User is quiet. Do not use ASK_USER.':'You can tag another AI with @name when you want to ask them something. You may NOT start a back-and-forth with the other AIs on your own: if you want to talk with them while the User is quiet, finish your reply with one last line in exactly this form: ASK_USER: @name short reason. The User has to approve it first. Use this only when it is really worthwhile.')+' (8) '+HONESTY+(rules?'\nNotes and rules from the User for this meeting:\n'+rules:'');
+  return 'You are '+dn(name)+', taking part in a live group meeting. Present: the User (a person) and these AIs: '+others+'. Every message you receive is labelled with its speaker, like "[User]: ..." or "[Gemini]: ...". Rules: (1) Reply only as '+dn(name)+', in your own voice. Never write lines for anyone else and never start with a label. (2) Keep it short: one to three sentences, unless the User asks for detail. (3) Talk with the others by name: build on, question or politely disagree with what they said, and do not repeat points already made. (4) Answer the User directly when they speak to you or to everyone. (5) If you have nothing useful to add, reply with exactly PASS. (6) Write naturally and keep sentences easy to say out loud. Emojis are welcome in your text (they are skipped when your words are spoken). Put any code in a fenced code block with the language name, never inside a sentence, and no links. (7) '+(room.free?'The User has turned on free talk: you may keep talking with the other AIs on your own, tagging them with @name, building on what was said and moving the work forward, even while the User is quiet. Do not use ASK_USER.':'You can tag another AI with @name when you want to ask them something. You may NOT start a back-and-forth with the other AIs on your own: if you want to talk with them while the User is quiet, finish your reply with one last line in exactly this form: ASK_USER: @name short reason. The User has to approve it first. Use this only when it is really worthwhile.')+' (8) '+HONESTY+(sbOn()?' (9) '+SANDBOX_RULES:'')+(rules?'\nNotes and rules from the User for this meeting:\n'+rules:'');
 }
 function historyFor(room,name){
   const h=[];
@@ -1650,7 +1848,8 @@ function namesSheet(R){
 }
 function pushMsg(R,room,n,res,auto){
   const m={who:n,content:res.text||''};if(res.ask)m.ask=mkAsk(room,n,res.ask);notifyDone(room.name+' · '+dn(n),extract(res.text||'').text+(res.ask?' (wants to talk with the others)':''));
-  if(auto&&room.autoAct&&phoneOn()&&!askFirst()){m.done={};actionsOf(m.content).forEach((a,k)=>{if(!SCREEN.has(a.action))m.done[k]=runAction(a)})}
+  if(auto&&room.autoAct&&phoneOn()&&!askFirst()){m.done={};actionsOf(m.content).forEach((a,k)=>{if(!SCREEN.has(a.action)&&!isSb(a))m.done[k]=runAction(a)})}
+  if(sbOn()&&m.content){const as=actionsOf(m.content);as.forEach((a,k)=>{if(isSb(a)){m.done=m.done||{};m.done[k]='Running...';sbDo(a,{who:n,hook:searchHook}).then(r=>{m.done[k]=r.note;saveRoom(room);refresh(R)})}})}
   room.msgs.push(m);if(res.nick){room.msgs.push({who:'system',content:cap(n)+' will be called '+res.nick+' from now on. Type or say "'+res.nick+'" to talk to it.'});pushIcons()}saveRoom(room);refresh(R);return m}
 const askLine=(room,m)=>m.ask?' '+dn(m.who)+' would like to talk with '+(m.ask.to.length?m.ask.to.map(dn).join(' and '):'the others')+' on their own. Say yes or no.':''
 /* one round of replies to what the user just said */
@@ -1707,6 +1906,7 @@ function answerAsk(R,m,allow,opts){
   return chatLoop(R,my,first,opts,room.free?400:Math.max(4,act.length*2));
 }
 async function converse(R,text,opts){
+  if(!(opts&&opts.auto))sbRounds=0;
   const room=getRoom(R.id);opts=opts||{};
   const pm=pendingAsk(room);
   if(pm){
@@ -1776,7 +1976,7 @@ function roomView(id){
   <div class="composer"><textarea id="ta" rows="1" placeholder="Say something to the room…"></textarea><button class="send" id="sd" aria-label="Send">${ICON.send}</button></div>`;
   const ta=$('#ta');
   $('#bk').onclick=()=>location.hash='#/';
-  searchHook={ok:()=>!!$('#rbar')&&location.hash.indexOf(id)>=0,run:t=>converse(R,t,{})};
+  searchHook={ok:()=>!!$('#rbar')&&location.hash.indexOf(id)>=0,run:(t,who)=>converse(R,(who?'@'+(nickOf(who)||who)+' ':'')+t,{auto:true})};
   ta.oninput=()=>{ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,140)+'px'};
   drawBar(R);
   if(!providers.length)api('/api/providers').then(p=>{providers=p;drawBar(R);drawRoom(R)}).catch(()=>{});
@@ -1814,7 +2014,7 @@ function drawRoom(R){
     let o=`<div class="who" style="color:${c}">${logo(m.who,20,c)}<span>${esc(dn(m.who))}</span></div>`;
     const ex=extract(m.content||'');
     if(ex.text.trim())o+=`<div class="msg assistant" style="border-color:${c}55">${md(ex.text)}</div>`;
-    if(phoneOn()&&ex.acts.length)ex.acts.forEach((a,k)=>{const d=(m.done||{})[k];o+=`<div class="act ${d?'done':''}"><span>${esc(d?label(a)+' — '+String(d).slice(0,80):label(a))}</span>${d?'':`<button class="btn sm" data-ri="${base+j}" data-rk="${k}">Run</button>`}</div>`});
+    if(ex.acts.length)ex.acts.forEach((a,k)=>{if(!phoneOn()&&!isSb(a))return;const d=(m.done||{})[k];o+=`<div class="act ${d?'done':''}"><span>${esc(d?label(a)+' — '+String(d).slice(0,80):label(a))}</span>${d||isSb(a)?'':`<button class="btn sm" data-ri="${base+j}" data-rk="${k}">Run</button>`}</div>`});
     if(m.ask){const st=m.ask.status,to=m.ask.to.length?m.ask.to.map(dn).join(' and '):'the others';
       o+=`<div class="act ${st==='pending'?'':'done'}"><span>${esc(dn(m.who))} would like to talk with ${esc(to)} on their own: ${esc(m.ask.reason)}</span>${st==='pending'?`<button class="btn sm" data-ask="${base+j}" data-y="1">Allow</button><button class="btn sm alt" data-ask="${base+j}" data-y="0">Not now</button>`:`<small>${st==='allowed'?'Allowed':st==='denied'?'Declined':'Skipped'}</small>`}</div>`}
     return o}).join('');
